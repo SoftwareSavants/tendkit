@@ -177,6 +177,8 @@ case "ai.generaliseAnswer":
   return Response.json(await s.ai.generaliseAnswer(input));
 case "ai.saveApprovedAnswer":
   return Response.json(await s.ai.saveApprovedAnswer({ ...input, actorId: agent.id }));
+case "ai.answerQuestions":
+  return Response.json(await s.ai.answerQuestions({ ...input, actorId: agent.id }));
 case "ai.deleteApprovedAnswer":
   return Response.json(await s.ai.deleteApprovedAnswer(input.id));
 case "ai.listGuidanceSuggestions":
@@ -195,6 +197,7 @@ const MEMORY_CLIENT = `ai: {
   listApprovedAnswers: () => call("ai.listApprovedAnswers"),
   generaliseAnswer: (input) => call("ai.generaliseAnswer", input),
   saveApprovedAnswer: (input) => call("ai.saveApprovedAnswer", input),
+  answerQuestions: (input) => call("ai.answerQuestions", input),
   deleteApprovedAnswer: (input) => call("ai.deleteApprovedAnswer", input),
   listGuidanceSuggestions: () => call("ai.listGuidanceSuggestions"),
   decideGuidanceSuggestion: (input) => call("ai.decideGuidanceSuggestion", input),
@@ -383,8 +386,8 @@ export default function Ai() {
           <p className="mt-3 text-muted-foreground">
             Then generate and apply a migration with Drizzle as usual. <code>lib/support/postgres/0001_ai.sql</code>,{" "}
             <code>0002_memory.sql</code>, <code>0003_actions.sql</code>, <code>0004_autopilot.sql</code>,{" "}
-            <code>0006_insights_ai.sql</code>, <code>0007_proactive.sql</code> and{" "}
-            <code>0008_outreach_record.sql</code> are the reference.
+            <code>0006_insights_ai.sql</code>, <code>0007_proactive.sql</code>, <code>0008_outreach_record.sql</code>{" "}
+            and <code>0009_questions.sql</code> are the reference.
           </p>
         </Step>
         <Step title="Give it a model and your docs">
@@ -414,6 +417,12 @@ export default function Ai() {
           team guidance, your knowledge, the customer&apos;s account facts and the conversation, within the channel&apos;s
           length limit and without a signature (yours is added on sending). When those don&apos;t hold the answer, it says
           so in one line instead of guessing. Each suggestion lists what it&apos;s based on.
+        </li>
+        <li>
+          <strong>Asks instead of promising.</strong> The agent reading a draft is the team, so a draft never says
+          the team will get back to the customer about something the sources don&apos;t hold. It asks the agent, with
+          up to four short <a href="#questions">questions</a> above the reply box, and writes the reply from the
+          answers.
         </li>
         <li>
           <strong>Helps with the wording.</strong> In the reply box: Shorter, Friendlier, More formal, Translate, any
@@ -661,6 +670,24 @@ export default function Ai() {
       <Code title="app/api/support/route.ts" lang="ts" code={MEMORY_API} />
       <Code title="app/admin/support/client.ts" lang="ts" code={MEMORY_CLIENT} />
 
+      <H3 id="questions">Questions before the draft</H3>
+      <p>
+        When a reply needs a fact that the guidance, the approved answers, the articles, the account facts and the
+        lookups don&apos;t hold (a policy, a limit, a delay, whether something is supported), the suggestion comes
+        with <code>questions</code>: up to four, in <code>agentLanguage</code>, each worded to stand on its own
+        outside the ticket (&quot;Can payouts go to a bank account abroad?&quot;). The draft still covers what the
+        sources do hold, and the agent can use it as it is with Draft without answering. A suggestion with a question
+        open is never sent by Autopilot.
+      </p>
+      <p>
+        The agent answers above the reply box and chooses Write the reply.{" "}
+        <code>answerQuestions</code> drafts again with the answers, cited as Your answers, and saves each answer left
+        on Remember for future replies as an approved answer: the question as its title, for every language, with the
+        names on the ticket replaced in code. The next customer who asks gets the answer without the question. It
+        needs the <code>0009_questions</code> migration (one column on <code>support_suggestions</code>) and{" "}
+        <code>answerQuestions</code> on the client; without the method the questions aren&apos;t shown.
+      </p>
+
       <H2 id="actions">Actions</H2>
       <p>
         A reply that says &quot;done&quot; beats one that says &quot;we&apos;ll look into it&quot;. Actions are what
@@ -874,6 +901,7 @@ export default function Ai() {
           { name: "generaliseAnswer", type: "({ ticketId, text }) => { title, text, language }", description: "A reply with the customer's details taken out and a title proposed, for the agent to review. Saves nothing." },
           { name: "saveApprovedAnswer", type: "({ id?, title, text, language?, ticketId?, gapId?, actorId })", description: "Creates an answer, or changes the one with id. gapId marks that gap resolved. Up to 10,000 characters." },
           { name: "deleteApprovedAnswer", type: "(id)", description: "Drafts stop using it at once." },
+          { name: "answerQuestions", type: "({ ticketId, suggestionId, answers: { question, answer, remember }[], actorId }) => Suggestion", description: "The agent's answers to a suggestion's questions. Drafts again with them and returns the new suggestion; answers with remember are saved as approved answers. Empty answers are skipped, and it refuses when none is left." },
           { name: "listGuidanceSuggestions", type: "() => { id, rule, reason, tickets }[]", description: "Rules waiting for a decision." },
           { name: "decideGuidanceSuggestion", type: "({ id, accept, rule?, actorId })", description: "Accepting appends the rule (or your rewording of it) to the guidance and returns the settings. Dismissing keeps it from coming back." },
           { name: "listGaps / dismissGap", type: "", description: "Open gaps, most asked first: { id, theme, count, lastSeenAt, tickets }." },

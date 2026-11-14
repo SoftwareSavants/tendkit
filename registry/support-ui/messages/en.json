@@ -137,6 +137,14 @@
     "discard": "Discard",
     "sources": "Based on",
     "guidance": "Team guidance",
+    "yourAnswers": "Your answers",
+    "questions": {
+      "title": "Needed to answer in full",
+      "remember": "Remember for future replies",
+      "write": "Write the reply",
+      "skip": "Draft without answering",
+      "dismiss": "Dismiss"
+    },
     "noDraft": "No suggested reply: {reason}",
     "suggest": "Suggest a reply",
     "writeUp": "Write it up",

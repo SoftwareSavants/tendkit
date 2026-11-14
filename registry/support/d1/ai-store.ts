@@ -1015,6 +1015,7 @@ function toSuggestion(row: typeof supportSuggestions.$inferSelect): Suggestion {
     reason: row.reason,
     sources: row.sources,
     actions: row.actions,
+    questions: row.questions ?? [],
     status: row.status as SuggestionStatus,
     topic: row.topic,
     language: row.language,

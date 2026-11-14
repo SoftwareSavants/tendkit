@@ -390,6 +390,7 @@ export type NewSuggestion = {
   reason: string | null;
   sources: SuggestionSource[];
   actions: ProposedAction[];
+  questions?: string[];
   modelId: string | null;
   inputTokens: number | null;
   outputTokens: number | null;

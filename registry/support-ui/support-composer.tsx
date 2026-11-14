@@ -10,7 +10,7 @@ import { useSupport } from "./provider";
 import type { Address, ApprovedAnswer, FileInfo, TicketDetail } from "./client";
 import { contactLabel, fillPlaceholders, formatBytes } from "./format";
 import { AnswerPicker, ApprovedAnswerDialog, answerOptionId, matchAnswers } from "./memory";
-import { DraftBar, RefineRow, foreignLanguage, type RefineAction } from "./ai";
+import { DraftBar, DraftQuestions, RefineRow, foreignLanguage, type RefineAction } from "./ai";
 import { ProposedActions, undecidedActions } from "./actions";
 import { HeldReply, useAutopilotReason } from "./autopilot";
 import { VoiceButton, VoicePanel, useVoice, useVoiceEngine, type VoiceIntent } from "./voice";
@@ -67,7 +67,10 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
   const [discarded, setDiscarded] = useState<string | null>(null);
   // A reply Autopilot is holding isn't offered for the box: it goes out by itself unless the agent stops it.
   const held = suggestion?.kind === "draft" && suggestion.autopilot === "held" ? suggestion : null;
-  const draft = suggestion?.kind === "draft" && suggestion.text && suggestion.id !== discarded && !held ? suggestion : null;
+  // Questions come before the draft: it isn't offered, and doesn't fill the box, until they're answered or skipped.
+  const [skipped, setSkipped] = useState<string | null>(null);
+  const asking = ai?.answerQuestions && suggestion?.questions?.length && suggestion.id !== skipped && suggestion.id !== discarded && !held ? suggestion : null;
+  const draft = suggestion?.kind === "draft" && suggestion.text && suggestion.id !== discarded && !held && !asking ? suggestion : null;
   const leftToAgent = useAutopilotReason(draft);
   /** The suggestion the text in the box started from. */
   const [draftId, setDraftId] = useState<string | null>(null);
@@ -401,6 +404,7 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
             </div>
           )}
           {mode === "reply" && held && <HeldReply ticketId={ticketId} suggestion={held} />}
+          {mode === "reply" && asking && <DraftQuestions key={asking.id} ticketId={ticketId} suggestion={asking} onSkip={() => setSkipped(asking.id)} />}
           {mode === "reply" && draft && <DraftBar suggestion={draft} applied={applied} onUse={applyDraft} onDiscard={discardDraft} />}
           {mode === "reply" && draft && leftToAgent && <p className="px-4 pt-1.5 text-xs text-muted-foreground">{leftToAgent}</p>}
           {mode === "reply" && draft?.actions && (
@@ -415,7 +419,7 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
               }}
             />
           )}
-          {mode === "reply" && suggestion?.kind === "cannot_answer" && !text.trim() && (
+          {mode === "reply" && suggestion?.kind === "cannot_answer" && !asking && !text.trim() && (
             <p dir="auto" className="px-4 pt-3 text-xs text-muted-foreground">
               {t("ai.noDraft", { reason: suggestion.reason ?? "" })}
             </p>

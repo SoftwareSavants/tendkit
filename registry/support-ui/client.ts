@@ -29,7 +29,7 @@ export type TicketInsight = {
 };
 
 export type SuggestionSource = {
-  type: "knowledge" | "answer" | "fact" | "guidance" | "action";
+  type: "knowledge" | "answer" | "fact" | "guidance" | "action" | "agent";
   id: string;
   title: string;
   url?: string | null;
@@ -81,6 +81,8 @@ export type Suggestion = {
   reason: string | null;
   sources: SuggestionSource[];
   actions?: ProposedAction[];
+  /** What Copilot needs from the agent to answer in full. Answered with `ai.answerQuestions`. */
+  questions?: string[];
   /** With Autopilot: "held" while the reply waits to be sent on its own, at `sendAt`. */
   autopilot?: "held" | "sending" | "sent" | "cancelled" | "failed" | null;
   sendAt?: DateLike | null;
@@ -480,6 +482,12 @@ export interface SupportAiClient {
   /** Asks for a suggested reply now. */
   draft(input: { ticketId: string }): Promise<unknown>;
   discardSuggestion(input: { id: string }): Promise<unknown>;
+  /**
+   * `support.ai.answerQuestions`, with your signed-in agent's id as `actorId` on the server: the
+   * agent's answers to a suggestion's questions. Drafts again, and keeps the answers marked
+   * `remember` as approved answers. Leave it off and the questions aren't shown.
+   */
+  answerQuestions?(input: { ticketId: string; suggestionId: string; answers: { question: string; answer: string; remember: boolean }[] }): Promise<unknown>;
   setInsight(input: { ticketId: string; topic?: string; urgency?: Urgency }): Promise<unknown>;
   getSettings(): Promise<AiSettings>;
   updateSettings(input: Partial<Pick<AiSettings, "guidance" | "topics" | "draftOnArrival" | "selfServe">>): Promise<unknown>;

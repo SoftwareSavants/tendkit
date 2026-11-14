@@ -159,7 +159,8 @@ export type TicketInsight = {
 };
 
 export type SuggestionSource = {
-  type: "knowledge" | "answer" | "fact" | "guidance" | "action";
+  /** "agent": what the agent told Copilot when it asked (`answerQuestions`). */
+  type: "knowledge" | "answer" | "fact" | "guidance" | "action" | "agent";
   id: string;
   title: string;
   url?: string | null;
@@ -180,6 +181,11 @@ export type Suggestion = {
   sources: SuggestionSource[];
   /** Changes the draft assumes: each waits for an agent to approve or skip it. */
   actions: ProposedAction[];
+  /**
+   * What Copilot needs from the agent to answer in full: facts its sources don't hold. Answered
+   * through `ai.answerQuestions`, which drafts again. Empty for most suggestions.
+   */
+  questions: string[];
   status: SuggestionStatus;
   /** The ticket's topic and the customer's language when it was drafted: what its outcome counts towards. */
   topic: string | null;

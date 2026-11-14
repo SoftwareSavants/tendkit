@@ -1,0 +1,1 @@
+ALTER TABLE `support_suggestions` ADD `questions` text DEFAULT '[]' NOT NULL;

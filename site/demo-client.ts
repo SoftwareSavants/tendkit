@@ -475,7 +475,13 @@ function seed(): State {
     thread: [{ kind: "inbound", ago: 48, text: "We're a team of 12 and would rather pay yearly. Is there a discount for annual billing?" }],
     ai: {
       insight: { topic: "Billing", urgency: "normal", urgencyReason: null, mood: "calm", language: "en", summary: "Asks about a discount for annual billing" },
-      suggestion: { kind: "cannot_answer", text: null, reason: "the help center doesn't mention annual billing or discounts.", sources: [] },
+      suggestion: {
+        kind: "cannot_answer",
+        text: null,
+        reason: "the help center doesn't mention annual billing or discounts.",
+        sources: [],
+        questions: ["Do we offer annual billing?", "Is there a discount for paying yearly?"],
+      },
     },
   });
   add({
@@ -1846,6 +1852,22 @@ export function createDemoClients(onChange: () => void): { agent: SupportClient;
           sources: [{ type: "guidance", id: "guidance", title: "Team guidance" }],
         });
         if (last && !s.insights.has(ticketId)) s.insights.set(ticketId, scriptedInsight(last.text));
+        return thinking({ ok: true });
+      },
+
+      // The demo has no model: the reply is the agent's answers under a greeting.
+      async answerQuestions({ ticketId, answers }) {
+        const t = ticket(ticketId);
+        for (const { question, answer, remember } of answers) {
+          if (remember) s.answers.push({ id: nextId("ans"), title: question, text: answer, language: null });
+        }
+        s.suggestions.set(ticketId, {
+          id: nextId("sug"),
+          kind: "draft",
+          text: [t.contact.name ? `Hi ${t.contact.name.split(" ")[0]},` : "Hi,", ...answers.map((a) => a.answer)].join("\n\n"),
+          reason: null,
+          sources: [{ type: "agent", id: "agent_answers", title: "Your answers" }],
+        });
         return thinking({ ok: true });
       },
 

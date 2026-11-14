@@ -59,7 +59,9 @@ export default function Upgrading() {
         <code>support_outreach</code>, <code>support_outreach_kinds</code> and <code>support_ask_sessions</code> tables,
         and a <code>self_serve</code> column on <code>support_ai_settings</code>; 0008 adds <code>follow_up</code> and
         the flag columns to <code>support_outreach</code> and <code>pause_reason</code> to{" "}
-        <code>support_outreach_kinds</code>). Apply the migration before you deploy the updated code.
+        <code>support_outreach_kinds</code>), and <code>0009_questions.sql</code> for the{" "}
+        <Link href="/docs/ai#questions">questions a draft asks the agent</Link> (a <code>questions</code> column on{" "}
+        <code>support_suggestions</code>). Apply the migration before you deploy the updated code.
       </p>
 
       <H2 id="proactive">Taking Proactive and self-serve</H2>

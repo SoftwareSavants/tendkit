@@ -365,6 +365,13 @@ describe("sending", () => {
     expect(asked.email.sent).toHaveLength(0);
   });
 
+  it("never sends a draft that still has a question for the agent, however sure the model says it is", async () => {
+    const t = await trusted("immediate", { draft: () => ({ ...SURE, questions: ["Can payouts go to a bank account abroad?"] }) });
+    const ticketId = await t.ask();
+    expect(t.email.sent).toHaveLength(0);
+    expect((await t.detail(ticketId)).suggestion).toMatchObject({ kind: "draft", autopilot: null, autopilotBlock: "not_confident", questions: ["Can payouts go to a bank account abroad?"] });
+  });
+
   it("hands the ticket back to a person when the customer comes back unhappy, and counts it against the topic", async () => {
     let reply = 0;
     const t = await trusted("immediate", { triage: () => (reply++ === 0 ? CALM : { ...CALM, mood: "frustrated" }) });

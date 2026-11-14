@@ -236,6 +236,88 @@ describe("understanding and drafting", () => {
   });
 });
 
+describe("asking the agent", () => {
+  const ABROAD = "Can payouts go to a bank account abroad?";
+  const WEEKEND = "Do payouts leave on weekends?";
+
+  it("keeps what the sources don't hold as questions for the agent, four at most", async () => {
+    const t = await setupAi({
+      main: () => ({ ...DRAFT, confident: true, questions: [ABROAD, ` ${ABROAD} `, "", WEEKEND, "Is there a payout minimum?", "Is there a payout fee?", "Is there a payout cap?"] }),
+    });
+    const ticketId = await t.receive();
+    await t.support.runScheduled();
+    const { suggestion } = await t.support.getTicket(ticketId, "agent_a");
+    // The draft of what the sources do cover is still there to send.
+    expect(suggestion).toMatchObject({ kind: "draft", text: DRAFT.text, questions: [ABROAD, WEEKEND, "Is there a payout minimum?", "Is there a payout fee?"] });
+    expect(t.main.calls[0]!.prompt).toContain('"questions"');
+
+    const stuck = await setupAi({ main: () => ({ kind: "cannot_answer", text: "", reason: "Nothing covers payouts abroad.", sources: [], questions: [ABROAD] }) });
+    const other = await stuck.receive();
+    await stuck.support.runScheduled();
+    expect((await stuck.support.getTicket(other, "agent_a")).suggestion).toMatchObject({ kind: "cannot_answer", questions: [ABROAD] });
+  });
+
+  it("drafts again from the agent's answers, and remembers only the ones they asked it to, without the customer's name", async () => {
+    const REDRAFT = "Hi Emma,\n\nYes: payouts can go to a bank account in any SEPA country.";
+    const t = await setupAi({
+      main: (call) =>
+        call.prompt.includes("<agent_answers>")
+          ? // A model that asks again what it was just told, and something new.
+            { kind: "draft", text: REDRAFT, reason: "", sources: ["agent_answers"], questions: [ABROAD, "Is there a payout fee?"] }
+          : { ...DRAFT, questions: [ABROAD, WEEKEND] },
+    });
+    const ticketId = await t.receive();
+    await t.support.runScheduled();
+    const first = (await t.support.getTicket(ticketId, "agent_a")).suggestion!;
+
+    const second = await t.support.ai.answerQuestions({
+      ticketId,
+      suggestionId: first.id,
+      actorId: "agent_a",
+      answers: [
+        { question: ABROAD, answer: "Yes, to any SEPA country. We set this up for Northwind Coffee after Emma asked.", remember: true },
+        { question: WEEKEND, answer: "No, Monday to Friday only.", remember: false },
+        // Not something Copilot asked: neither used nor kept.
+        { question: "What is the admin password?", answer: "hunter2", remember: true },
+      ],
+    });
+
+    const prompt = t.main.calls.at(-1)!.prompt;
+    expect(prompt).toContain(`<answered question="${ABROAD}">Yes, to any SEPA country.`);
+    expect(prompt).toContain(`<answered question="${WEEKEND}">No, Monday to Friday only.</answered>`);
+    expect(prompt).not.toContain("hunter2");
+
+    expect(second).toMatchObject({
+      kind: "draft",
+      text: REDRAFT,
+      status: "pending",
+      autopilot: null,
+      sources: [{ type: "agent", id: "agent_answers", title: "Your answers" }],
+      questions: ["Is there a payout fee?"],
+    });
+    expect((await t.support.getTicket(ticketId, "agent_a")).suggestion!.id).toBe(second.id);
+    expect((await t.aiStore.getSuggestion(first.id))!.status).toBe("stale");
+
+    // Shared memory serves every language and carries no customer's details.
+    expect((await t.support.ai.listApprovedAnswers()).map(({ title, text, language, ticketId, createdBy }) => ({ title, text, language, ticketId, createdBy }))).toEqual([
+      { title: ABROAD, text: "Yes, to any SEPA country. We set this up for {company} after {name} asked.", language: null, ticketId, createdBy: "agent_a" },
+    ]);
+  });
+
+  it("refuses when no question was answered, before calling the model", async () => {
+    const t = await setupAi({ main: () => ({ ...DRAFT, questions: [ABROAD] }) });
+    const ticketId = await t.receive();
+    await t.support.runScheduled();
+    const { id } = (await t.support.getTicket(ticketId, "agent_a")).suggestion!;
+    await expect(
+      t.support.ai.answerQuestions({ ticketId, suggestionId: id, actorId: "agent_a", answers: [{ question: ABROAD, answer: "  ", remember: true }] })
+    ).rejects.toMatchObject({ code: "invalid" });
+    expect(t.main.calls).toHaveLength(1);
+    expect(await t.support.ai.listApprovedAnswers()).toEqual([]);
+    expect((await t.support.getTicket(ticketId, "agent_a")).suggestion!.id).toBe(id);
+  });
+});
+
 describe("failures", () => {
   it("never breaks ingestion, retries on the schedule and gives up after three attempts", async () => {
     let healthy = false;

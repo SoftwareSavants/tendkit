@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, Loader2, Sparkles, Undo2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useSupport } from "./provider";
 import type { RefineInstruction, Suggestion, SuggestionSource, TicketDetail, Urgency } from "./client";
@@ -180,6 +181,106 @@ export function DraftBar({
   );
 }
 
+/**
+ * Above the reply box, before the draft: what the sources didn't hold, asked of the agent. Their
+ * answers write the reply, and the ones left ticked are kept for the next customer who asks.
+ */
+export function DraftQuestions({
+  ticketId,
+  suggestion,
+  onSkip,
+}: {
+  ticketId: string;
+  suggestion: Suggestion;
+  /** The agent goes on without answering: to the partial draft when there is one. */
+  onSkip: () => void;
+}) {
+  const { client, t } = useSupport();
+  const queryClient = useQueryClient();
+  const id = useId();
+  const questions = suggestion.questions ?? [];
+  const [answers, setAnswers] = useState<Record<number, string>>({});
+  const [forget, setForget] = useState<Record<number, boolean>>({});
+  const write = useMutation({
+    mutationFn: () =>
+      client.ai!.answerQuestions!({
+        ticketId,
+        suggestionId: suggestion.id,
+        answers: questions.map((question, i) => ({ question, answer: (answers[i] ?? "").trim(), remember: !forget[i] })).filter((a) => a.answer),
+      }),
+    // The new draft arrives with the ticket and fills the reply box like any fresh suggestion.
+    onSuccess: async () => {
+      queryClient.invalidateQueries({ queryKey: ["support", "ai", "answers"] });
+      queryClient.invalidateQueries({ queryKey: ["support", "tickets"] });
+      await queryClient.invalidateQueries({ queryKey: ["support", "ticket", ticketId] });
+    },
+  });
+  const answered = questions.some((_, i) => (answers[i] ?? "").trim());
+
+  return (
+    <form
+      className="mx-4 mt-3 space-y-3 rounded-md border bg-muted/30 p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (answered && !write.isPending) write.mutate();
+      }}
+    >
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Sparkles className="size-3.5 text-primary" />
+        {t("ai.questions.title")}
+      </p>
+      {questions.map((question, i) => (
+        <div key={question} className="space-y-1.5">
+          <label htmlFor={`${id}-${i}`} dir="auto" className="block text-sm font-medium">
+            {question}
+          </label>
+          <Textarea
+            id={`${id}-${i}`}
+            rows={1}
+            dir="auto"
+            value={answers[i] ?? ""}
+            readOnly={write.isPending}
+            onChange={(e) => {
+              setAnswers((all) => ({ ...all, [i]: e.target.value }));
+              e.target.style.height = "auto";
+              e.target.style.height = `${e.target.scrollHeight + 2}px`;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
+            }}
+            className="max-h-40 min-h-8 resize-none bg-background py-1.5 text-sm"
+          />
+          <label className="flex w-fit items-center gap-1.5 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              className="accent-primary"
+              checked={!forget[i]}
+              disabled={write.isPending}
+              onChange={(e) => setForget((all) => ({ ...all, [i]: !e.target.checked }))}
+            />
+            {t("ai.questions.remember")}
+          </label>
+        </div>
+      ))}
+      {write.isError && <p className="text-xs text-destructive">{write.error instanceof Error && write.error.message ? write.error.message : t("ai.failed")}</p>}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" size="sm" disabled={!answered || write.isPending}>
+          {write.isPending && <Loader2 className="size-3.5 animate-spin" />}
+          {t("ai.questions.write")}
+        </Button>
+        <button
+          type="button"
+          onClick={onSkip}
+          disabled={write.isPending}
+          className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-60"
+        >
+          {t(suggestion.kind === "draft" ? "ai.questions.skip" : "ai.questions.dismiss")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 /** What a suggested reply is based on, each with its link when it has one. */
 export function SuggestionSources({ suggestion }: { suggestion: Suggestion }) {
   return <Sources sources={suggestion.sources} />;
@@ -193,7 +294,7 @@ export function Sources({ sources }: { sources: SuggestionSource[] }) {
     <ul className="flex flex-wrap items-center gap-1.5 text-xs">
       <li className="text-muted-foreground">{t("ai.sources")}</li>
       {sources.map((source) => {
-        const label = source.type === "guidance" ? t("ai.guidance") : source.title;
+        const label = source.type === "guidance" ? t("ai.guidance") : source.type === "agent" ? t("ai.yourAnswers") : source.title;
         const chip = "inline-flex max-w-56 items-center rounded-md border bg-background px-1.5 py-0.5 text-foreground";
         return (
           <li key={source.id}>

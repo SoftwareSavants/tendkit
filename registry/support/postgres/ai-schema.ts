@@ -87,6 +87,8 @@ export const supportSuggestions = pgTable(
     reason: text("reason"),
     sources: jsonb("sources").$type<SuggestionSource[]>().notNull().default([]),
     actions: jsonb("actions").$type<ProposedAction[]>().notNull().default([]),
+    /** What Copilot asked the agent before drafting in full (0009_questions.sql). */
+    questions: jsonb("questions").$type<string[]>().notNull().default([]),
     modelId: text("model_id"),
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),

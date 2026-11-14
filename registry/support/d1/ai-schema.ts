@@ -90,6 +90,8 @@ export const supportSuggestions = sqliteTable(
     reason: text("reason"),
     sources: text("sources", { mode: "json" }).$type<SuggestionSource[]>().notNull().default([]),
     actions: text("actions", { mode: "json" }).$type<ProposedAction[]>().notNull().default([]),
+    /** What Copilot asked the agent before drafting in full (0009_questions.sql). */
+    questions: text("questions", { mode: "json" }).$type<string[]>().notNull().default([]),
     modelId: text("model_id"),
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),
