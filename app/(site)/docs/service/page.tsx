@@ -118,13 +118,20 @@ export default function Service() {
       </p>
       <Props
         rows={[
-          { name: "ticket.created", type: "{ ticket, message, contact }", description: "A new ticket, including ones opened from the portal. Not sent for automatic mail or tickets marked as spam." },
-          { name: "ticket.customer_replied", type: "{ ticket, message, contact }", description: "The customer wrote again. Usually goes to the assignee, or everyone when unassigned." },
+          { name: "ticket.created", type: "{ ticket, message, contact, suggestion, replyAddresses }", description: "A new ticket, including ones opened from the portal. Not sent for automatic mail or tickets marked as spam. With Copilot drafting on arrival and defer, it waits for the draft (five minutes at most) and suggestion holds it; otherwise suggestion is null." },
+          { name: "ticket.customer_replied", type: "{ ticket, message, contact, suggestion, replyAddresses }", description: "The customer wrote again. Usually goes to the assignee, or everyone when unassigned. Waits for the draft the same way." },
           { name: "ticket.assigned", type: "{ ticket, assigneeId, actorId }", description: "Someone assigned the ticket." },
           { name: "message.failed", type: "{ ticket, message }", description: "A reply bounced or couldn't be delivered; message.deliveryError says why." },
           { name: "insights.spike", type: "{ spike }", description: "With AI: many different customers raised one topic in a short window. Sent once per spike. See Insights." },
+          { name: "ticket.redrafted", type: "{ ticket, message, contact, suggestion, agentId, replyAddresses }", description: "For agentId only: Copilot drafted again with the answers they emailed from an alert. Nothing was sent to the customer." },
+          { name: "reply.not_sent", type: "{ ticket, agentId, reason, noted, via, error }", description: "For agentId only: what they emailed to an alert's address didn't reach the customer. reason says why; noted is true when their words were kept as an internal note." },
         ]}
       />
+      <p>
+        Switch on <code>type</code> and ignore the types you don&apos;t handle: later versions add new ones. To let agents
+        answer from the alert email itself, see{" "}
+        <a href="/docs/email#reply-from-the-alert">Reply from the alert</a>.
+      </p>
 
       <H2 id="automatic-replies">Automatic replies</H2>
       <p>
@@ -138,7 +145,7 @@ export default function Service() {
       <Props
         rows={[
           { name: "handleWebhook", type: "(channelId, request) => Response", description: <>For your webhook route. See <Link href="/docs/webhooks">Webhooks</Link>.</> },
-          { name: "runScheduled", type: "() => Promise<summary>", description: "Polls channels, renews subscriptions, fails sends that never finished. With AI, also handles queued messages, the daily knowledge sync and memory review, held Autopilot replies, the spike check, and outreach that is waiting to be drafted or due to send." },
+          { name: "runScheduled", type: "() => Promise<summary>", description: "Polls channels, renews subscriptions, fails sends that never finished, removes alert reply addresses older than 30 days. With AI, also sends alerts that waited five minutes for their draft, handles queued messages, the daily knowledge sync and memory review, held Autopilot replies, the spike check, and outreach that is waiting to be drafted or due to send." },
           { name: "ingest", type: "(channelId, event)", description: "Feed an event directly, for tests or custom transports." },
           { name: "listTickets / getTicket / counts", type: "", description: "What the inbox and ticket screens read. getTicket includes accountFacts from your directory's describeCustomer." },
           { name: "reply / retry / addNote", type: "", description: "Send a reply (status and attachments included), retry a failed one, or add an internal note." },

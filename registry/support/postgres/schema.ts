@@ -181,6 +181,31 @@ export const supportChannelState = pgTable("support_channel_state", {
   updatedAt: updatedAt(),
 });
 
+/**
+ * Reply from the alert email: one address per agent and purpose for each alert, so a reply from
+ * the agent's mailbox reaches the right ticket. Removed after 30 days by `runScheduled`.
+ */
+export const supportAgentTokens = pgTable(
+  "support_agent_tokens",
+  {
+    token: text("token").primaryKey(),
+    ticketId: uuid("ticket_id")
+      .notNull()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    agentId: text("agent_id").notNull(),
+    /** reply | draft | answer */
+    purpose: text("purpose").notNull(),
+    /** The customer's message the alert was about. */
+    messageId: uuid("message_id").notNull(),
+    /** The suggestion the alert showed, with Copilot. */
+    suggestionId: uuid("suggestion_id"),
+    /** The provider id of the last email handled with this token. */
+    lastEmailId: text("last_email_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("support_agent_tokens_created_idx").on(t.createdAt)]
+);
+
 export const supportSchema = {
   supportContacts,
   supportContactIdentities,
@@ -190,4 +215,5 @@ export const supportSchema = {
   supportEvents,
   supportReads,
   supportChannelState,
+  supportAgentTokens,
 };

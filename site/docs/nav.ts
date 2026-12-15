@@ -32,7 +32,7 @@ export const DOCS: DocGroup[] = [
   {
     title: "Email",
     pages: [
-      { title: "Email setup", href: "/docs/email", description: "Receiving domains, threading, trimming, automatic mail and sender authentication." },
+      { title: "Email setup", href: "/docs/email", description: "Receiving domains, threading, trimming, replying from the alert, automatic mail and sender authentication." },
     ],
   },
   {

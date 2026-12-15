@@ -524,6 +524,13 @@ export default function Ai() {
         The model is never called inside a database transaction or while a connection is held: Tendkit reads, calls the
         model, then writes.
       </p>
+      <p>
+        With <code>defer</code> and drafting on arrival, your team&apos;s alert waits for the draft and carries it as{" "}
+        <code>suggestion</code>, so an agent can send it from their mailbox (see{" "}
+        <Link href="/docs/email#reply-from-the-alert">Reply from the alert</Link>). It goes without one when the customer
+        writes again first, when drafting fails three times, or after five minutes, sent by <code>runScheduled</code>.
+        Without <code>defer</code>, or with drafting on arrival off, it goes at once.
+      </p>
 
       <H2 id="screens">Screens</H2>
       <p>

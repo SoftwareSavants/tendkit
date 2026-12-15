@@ -87,6 +87,11 @@
           "path": "registry/support/postgres/migrations/0005_insights.sql",
           "type": "registry:file",
           "target": "~/lib/support/postgres/0005_insights.sql"
+        },
+        {
+          "path": "registry/support/postgres/migrations/0010_reply_by_email.sql",
+          "type": "registry:file",
+          "target": "~/lib/support/postgres/0010_reply_by_email.sql"
         }
       ]
     },
@@ -126,6 +131,11 @@
           "path": "registry/support/d1/migrations/0005_insights.sql",
           "type": "registry:file",
           "target": "~/lib/support/d1/0005_insights.sql"
+        },
+        {
+          "path": "registry/support/d1/migrations/0010_reply_by_email.sql",
+          "type": "registry:file",
+          "target": "~/lib/support/d1/0010_reply_by_email.sql"
         }
       ]
     },
@@ -235,6 +245,11 @@
           "path": "registry/support/postgres/migrations/0009_questions.sql",
           "type": "registry:file",
           "target": "~/lib/support/postgres/0009_questions.sql"
+        },
+        {
+          "path": "registry/support/postgres/migrations/0011_alerts.sql",
+          "type": "registry:file",
+          "target": "~/lib/support/postgres/0011_alerts.sql"
         }
       ]
     },
@@ -300,6 +315,11 @@
           "path": "registry/support/d1/migrations/0009_questions.sql",
           "type": "registry:file",
           "target": "~/lib/support/d1/0009_questions.sql"
+        },
+        {
+          "path": "registry/support/d1/migrations/0011_alerts.sql",
+          "type": "registry:file",
+          "target": "~/lib/support/d1/0011_alerts.sql"
         }
       ]
     },

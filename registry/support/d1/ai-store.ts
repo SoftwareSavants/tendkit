@@ -116,13 +116,33 @@ export function createD1AiStore(db: Db): AiStore {
       return rows.map(toInsight);
     },
 
-    async queueInsight(ticketId, messageId, at) {
+    async queueInsight(ticketId, messageId, at, alert = null) {
+      const t = supportTicketInsights;
+      // An alert still kept for an earlier message keeps its place; the new one takes it once it's free.
+      const free = sql`${t.alertMessageId} is null`;
       await db
-        .insert(supportTicketInsights)
-        .values({ ticketId, pendingMessageId: messageId, attempts: 0, lastError: null, updatedAt: at })
+        .insert(t)
+        .values({
+          ticketId,
+          pendingMessageId: messageId,
+          attempts: 0,
+          lastError: null,
+          updatedAt: at,
+          alertMessageId: alert ? messageId : null,
+          alertType: alert,
+          alertOwedAt: alert ? at : null,
+        })
         .onConflictDoUpdate({
-          target: supportTicketInsights.ticketId,
-          set: { pendingMessageId: messageId, attempts: 0, lastError: null, updatedAt: at },
+          target: t.ticketId,
+          set: {
+            pendingMessageId: messageId,
+            attempts: 0,
+            lastError: null,
+            updatedAt: at,
+            alertMessageId: sql`case when ${free} then excluded.alert_message_id else ${t.alertMessageId} end`,
+            alertType: sql`case when ${free} then excluded.alert_type else ${t.alertType} end`,
+            alertOwedAt: sql`case when ${free} then excluded.alert_owed_at else ${t.alertOwedAt} end`,
+          },
         });
     },
 
@@ -164,6 +184,26 @@ export function createD1AiStore(db: Db): AiStore {
           )
         )
         .orderBy(asc(supportTicketInsights.updatedAt))
+        .limit(limit);
+      return rows.map((r) => ({ ticketId: r.ticketId, messageId: r.messageId! }));
+    },
+
+    async claimAlert(ticketId, messageId) {
+      const rows = await db
+        .update(supportTicketInsights)
+        .set({ alertMessageId: null })
+        .where(and(eq(supportTicketInsights.ticketId, ticketId), eq(supportTicketInsights.alertMessageId, messageId)))
+        .returning({ type: supportTicketInsights.alertType });
+      const type = rows[0]?.type;
+      return type === "ticket.created" || type === "ticket.customer_replied" ? type : null;
+    },
+
+    async listOwedAlerts({ before, limit }) {
+      const rows = await db
+        .select({ ticketId: supportTicketInsights.ticketId, messageId: supportTicketInsights.alertMessageId })
+        .from(supportTicketInsights)
+        .where(and(isNotNull(supportTicketInsights.alertMessageId), lt(supportTicketInsights.alertOwedAt, before)))
+        .orderBy(asc(supportTicketInsights.alertOwedAt))
         .limit(limit);
       return rows.map((r) => ({ ticketId: r.ticketId, messageId: r.messageId! }));
     },

@@ -4,6 +4,7 @@ import type { AskSession, AskTurn, Outreach, OutreachStatus, SelfServeStats, Sup
 import type {
   ActionRun,
   ApprovedAnswer,
+  ArrivalAlert,
   AutopilotBlock,
   AutopilotMode,
   AutopilotState,
@@ -36,8 +37,12 @@ export interface AiStore {
 
   getInsight(ticketId: string): Promise<InsightRow | null>;
   getInsights(ticketIds: string[]): Promise<InsightRow[]>;
-  /** Records that a customer's message waits for Copilot. Resets the attempts. */
-  queueInsight(ticketId: string, messageId: string, at: Date): Promise<void>;
+  /**
+   * Records that a customer's message waits for Copilot. Resets the attempts. `alert`: the team's
+   * alert for it waits for the draft too, unless an alert for an earlier message still waits
+   * (that one keeps its place; the engine sends it first).
+   */
+  queueInsight(ticketId: string, messageId: string, at: Date, alert?: ArrivalAlert | null): Promise<void>;
   /** Writes what Copilot or an agent decided. */
   saveInsight(ticketId: string, patch: InsightPatch, at: Date): Promise<void>;
   /** Clears the queued message once it's handled, unless a newer one replaced it. */
@@ -45,6 +50,10 @@ export interface AiStore {
   failInsight(ticketId: string, error: string, at: Date): Promise<void>;
   /** Tickets with a queued message, fewer than `maxAttempts` tries, last touched before `before`. */
   listQueuedInsights(input: { before: Date; maxAttempts: number; limit: number }): Promise<{ ticketId: string; messageId: string }[]>;
+  /** Takes the alert kept for this message: its type for the one caller that gets it, null for the rest. */
+  claimAlert(ticketId: string, messageId: string): Promise<ArrivalAlert | null>;
+  /** Alerts kept since before `before`, oldest first. */
+  listOwedAlerts(input: { before: Date; limit: number }): Promise<{ ticketId: string; messageId: string }[]>;
 
   insertSuggestion(input: NewSuggestion): Promise<Suggestion>;
   getSuggestion(id: string): Promise<SuggestionRow | null>;
@@ -359,6 +368,10 @@ export type InsightRow = TicketInsight & {
   /** From the customer's latest message: they ask for a person, or say the last reply didn't help. */
   asksForHuman: boolean;
   notHelped: boolean;
+  /** The message whose alert waits for its draft, and that alert. */
+  alertMessageId: string | null;
+  alertType: string | null;
+  alertOwedAt: Date | null;
 };
 
 export type InsightPatch = Partial<

@@ -17,8 +17,9 @@ import {
 } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { SupportStore, TicketCounts } from "../store";
-import type { Attachment, Contact, Identity, Message, Ticket, TicketEvent } from "../types";
+import type { AgentToken, Attachment, Contact, Identity, Message, Ticket, TicketEvent } from "../types";
 import {
+  supportAgentTokens,
   supportAttachments,
   supportChannelState,
   supportContactIdentities,
@@ -348,6 +349,40 @@ export function createPostgresStore(db: Db): SupportStore {
           target: supportChannelState.channelId,
           set: { state, lastError: error, updatedAt: new Date() },
         });
+    },
+
+    async insertAgentTokens(rows) {
+      if (rows.length) await db.insert(supportAgentTokens).values(rows);
+    },
+
+    async getAgentToken(token) {
+      const [row] = await db.select().from(supportAgentTokens).where(eq(supportAgentTokens.token, token)).limit(1);
+      return row ? { ...row, purpose: row.purpose as AgentToken["purpose"] } : null;
+    },
+
+    async claimAgentToken(token, emailId) {
+      const rows = await db
+        .update(supportAgentTokens)
+        .set({ lastEmailId: emailId })
+        .where(
+          and(
+            eq(supportAgentTokens.token, token),
+            or(isNull(supportAgentTokens.lastEmailId), ne(supportAgentTokens.lastEmailId, emailId))
+          )
+        )
+        .returning({ token: supportAgentTokens.token });
+      return rows.length > 0;
+    },
+
+    async releaseAgentToken(token, emailId) {
+      await db
+        .update(supportAgentTokens)
+        .set({ lastEmailId: null })
+        .where(and(eq(supportAgentTokens.token, token), eq(supportAgentTokens.lastEmailId, emailId)));
+    },
+
+    async deleteAgentTokens(before) {
+      await db.delete(supportAgentTokens).where(lt(supportAgentTokens.createdAt, before));
     },
   };
   return store;

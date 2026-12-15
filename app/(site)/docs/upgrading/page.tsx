@@ -18,6 +18,7 @@ export default function Upgrading() {
         { id: "keep-diffs-small", title: "Keep diffs small" },
         { id: "schema-changes", title: "Schema changes" },
         { id: "proactive", title: "Taking Proactive and self-serve" },
+        { id: "reply-from-the-alert", title: "Taking reply from the alert" },
       ]}
     >
       <p>Copied code doesn&apos;t update itself. That&apos;s the point: you choose what to take, and when.</p>
@@ -61,8 +62,37 @@ export default function Upgrading() {
         the flag columns to <code>support_outreach</code> and <code>pause_reason</code> to{" "}
         <code>support_outreach_kinds</code>), and <code>0009_questions.sql</code> for the{" "}
         <Link href="/docs/ai#questions">questions a draft asks the agent</Link> (a <code>questions</code> column on{" "}
-        <code>support_suggestions</code>). Apply the migration before you deploy the updated code.
+        <code>support_suggestions</code>), <code>0010_reply_by_email.sql</code> for{" "}
+        <Link href="/docs/email#reply-from-the-alert">replying from the alert</Link> (the{" "}
+        <code>support_agent_tokens</code> table; it ships with the store) and <code>0011_alerts.sql</code> for alerts
+        that wait for Copilot&apos;s draft (three columns and an index on <code>support_ticket_insights</code>). Apply
+        the migration before you deploy the updated code.
       </p>
+
+      <H2 id="reply-from-the-alert">Taking reply from the alert</H2>
+      <p>
+        Apply <code>0010_reply_by_email.sql</code>, and with AI <code>0011_alerts.sql</code>. Nothing changes for your
+        team until your <code>notify</code> uses <code>replyAddresses</code>. If you changed or replaced any of these,
+        check them:
+      </p>
+      <ul>
+        <li>
+          <strong>Your <code>notify</code>.</strong> <code>ticket.created</code> and <code>ticket.customer_replied</code>{" "}
+          gain <code>suggestion</code> and <code>replyAddresses</code>, and two types are new:{" "}
+          <code>ticket.redrafted</code> and <code>reply.not_sent</code>. Ignore the types you don&apos;t handle. With
+          AI, <code>defer</code> and drafting on arrival, the two alerts now arrive once the draft is ready, five
+          minutes later at most.
+        </li>
+        <li>
+          <strong>Your own <code>SupportStore</code>.</strong> Add <code>insertAgentTokens</code>,{" "}
+          <code>getAgentToken</code>, <code>claimAgentToken</code>, <code>releaseAgentToken</code> and{" "}
+          <code>deleteAgentTokens</code>.
+        </li>
+        <li>
+          <strong>Your own <code>AiStore</code>.</strong> <code>queueInsight</code> takes the alert as a fourth
+          argument; add <code>claimAlert</code> and <code>listOwedAlerts</code>.
+        </li>
+      </ul>
 
       <H2 id="proactive">Taking Proactive and self-serve</H2>
       <p>

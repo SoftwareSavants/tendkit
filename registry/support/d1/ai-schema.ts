@@ -69,9 +69,19 @@ export const supportTicketInsights = sqliteTable(
     /** From the customer's latest message, for Autopilot: they ask for a person, or say the last reply didn't help. */
     asksForHuman: integer("asks_for_human", { mode: "boolean" }).notNull().default(false),
     notHelped: integer("not_helped", { mode: "boolean" }).notNull().default(false),
+    /**
+     * The team's alert for a customer's message, kept until its draft is ready so it carries the
+     * draft (`messageReceived`). Cleared by whoever sends it.
+     */
+    alertMessageId: text("alert_message_id"),
+    alertType: text("alert_type"),
+    alertOwedAt: ms("alert_owed_at"),
     updatedAt: ms("updated_at").notNull().default(now),
   },
-  (t) => [index("support_ticket_insights_pending_idx").on(t.pendingMessageId, t.updatedAt)]
+  (t) => [
+    index("support_ticket_insights_pending_idx").on(t.pendingMessageId, t.updatedAt),
+    index("support_ticket_insights_alert_idx").on(t.alertMessageId, t.alertOwedAt),
+  ]
 );
 
 /** Replies Copilot drafted, and what the agent did with them. */

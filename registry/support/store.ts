@@ -1,4 +1,5 @@
 import type {
+  AgentToken,
   Attachment,
   Contact,
   DeliveryStatus,
@@ -76,6 +77,17 @@ export interface SupportStore {
 
   getChannelState(channelId: string): Promise<ChannelState | null>;
   setChannelState(channelId: string, state: ChannelState, error?: string | null): Promise<void>;
+
+  /* Reply from the alert email: the addresses alerts give agents (`0010_reply_by_email.sql`). */
+
+  insertAgentTokens(rows: Omit<AgentToken, "lastEmailId">[]): Promise<void>;
+  getAgentToken(token: string): Promise<AgentToken | null>;
+  /** Records that this email is being handled with the token. False when it already was: a redelivery. */
+  claimAgentToken(token: string, emailId: string): Promise<boolean>;
+  /** Undoes `claimAgentToken` after an error, so the provider's redelivery is handled. */
+  releaseAgentToken(token: string, emailId: string): Promise<void>;
+  /** Removes the tokens made before `before`. */
+  deleteAgentTokens(before: Date): Promise<void>;
 }
 
 export type NewContact = {

@@ -68,9 +68,19 @@ export const supportTicketInsights = pgTable(
     /** From the customer's latest message, for Autopilot: they ask for a person, or say the last reply didn't help. */
     asksForHuman: boolean("asks_for_human").notNull().default(false),
     notHelped: boolean("not_helped").notNull().default(false),
+    /**
+     * The team's alert for a customer's message, kept until its draft is ready so it carries the
+     * draft (`messageReceived`). Cleared by whoever sends it.
+     */
+    alertMessageId: uuid("alert_message_id"),
+    alertType: text("alert_type"),
+    alertOwedAt: at("alert_owed_at"),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("support_ticket_insights_pending_idx").on(t.pendingMessageId, t.updatedAt)]
+  (t) => [
+    index("support_ticket_insights_pending_idx").on(t.pendingMessageId, t.updatedAt),
+    index("support_ticket_insights_alert_idx").on(t.alertMessageId, t.alertOwedAt),
+  ]
 );
 
 /** Replies Copilot drafted, and what the agent did with them. */

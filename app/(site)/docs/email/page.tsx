@@ -1,12 +1,36 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Code } from "@/site/code";
 import { Callout, DocsShell, H2, Step, Steps } from "@/site/docs/shell";
 
 export const metadata: Metadata = {
   title: "Email setup",
-  description: "Receiving domains, threading, trimming, automatic mail and sender authentication.",
+  description: "Receiving domains, threading, trimming, replying from the alert, automatic mail and sender authentication.",
   alternates: { canonical: "/docs/email" },
 };
+
+const ALERT = `import { answerMailto, draftMailto } from "@/lib/support/address";
+
+notify: async (n) => {
+  if (n.type !== "ticket.created" && n.type !== "ticket.customer_replied") return;
+  // One subject for every alert of a ticket, so mail apps keep them in one thread.
+  const subject = \`#\${n.ticket.number} · \${n.ticket.subject ?? ""}\`;
+  for (const agent of await agentsToAlert(n.ticket)) {
+    const addresses = await n.replyAddresses(agent.id);
+    const draft = n.suggestion?.text;
+    await sendAlert({
+      to: agent.email,
+      subject,
+      replyTo: addresses?.reply,
+      headers: { "Auto-Submitted": "auto-generated", References: \`<ticket-\${n.ticket.id}@acme.com>\` },
+      message: n.message.text,
+      draft,
+      // Null when there's no draft or the link would be too long: "send" still works.
+      editAndSend: addresses?.draft && draft ? draftMailto(addresses.draft, subject, draft) : null,
+      answer: addresses?.answer ? answerMailto(addresses.answer, subject, n.suggestion!.questions) : null,
+    });
+  }
+},`;
 
 export default function Email() {
   return (
@@ -17,6 +41,7 @@ export default function Email() {
         { id: "threading", title: "Threading" },
         { id: "copies", title: "Copies" },
         { id: "team-email", title: "Email from your team" },
+        { id: "reply-from-the-alert", title: "Reply from the alert" },
         { id: "what-the-ticket-shows", title: "What the ticket shows" },
         { id: "automatic-mail", title: "Automatic mail" },
         { id: "authentication", title: "Sender authentication" },
@@ -110,6 +135,50 @@ export default function Email() {
         Mail&apos;s forwards. A hand-off gets no acknowledgement. Team mail that fails authentication is handled like
         anyone else&apos;s, and <code>teamEmail: &quot;customer&quot;</code> turns this off. When a ticket still ends up
         under the wrong person, <strong>Change contact</strong> on the ticket moves it.
+      </p>
+
+      <H2 id="reply-from-the-alert">Reply from the alert</H2>
+      <p>
+        Agents can answer a customer from the alert email itself. <code>ticket.created</code> and{" "}
+        <code>ticket.customer_replied</code> carry <code>replyAddresses(agentId)</code>: addresses made for that agent on
+        your <code>replyAddress</code>, like <code>support+a-&lt;token&gt;@in.acme.com</code>, or null when no email channel
+        has a <code>replyAddress</code> or the agent has no email.
+      </p>
+      <ul>
+        <li>
+          <strong>reply</strong>, the alert&apos;s Reply-To. What the agent writes above the quoted alert goes to the
+          customer through the same <code>reply</code> as the inbox&apos;s Send: signature, thread, copies and status are
+          the same. &quot;send&quot; on its own (any case, with punctuation, or &quot;envoyer&quot;, &quot;إرسال&quot;,
+          &quot;أرسل&quot;) sends the suggested reply as it is.
+        </li>
+        <li>
+          <strong>draft</strong>, for an Edit and send link. <code>draftMailto</code> opens an email with the draft in it,
+          ending with a <code>-- </code> line. What arrives above that line is sent, linked to the suggestion, so Copilot
+          learns from the edit.
+        </li>
+        <li>
+          <strong>answer</strong>, for an Answer link, when the suggestion has questions. <code>answerMailto</code> opens an
+          email with the questions numbered. Copilot matches the answers to the questions in any format, keeps them as
+          approved answers, drafts again and sends <code>ticket.redrafted</code> to that agent. Nothing reaches the
+          customer.
+        </li>
+      </ul>
+      <Code lang="ts" code={ALERT} />
+      <Callout title="Only the agent, only from their mailbox">
+        An email to these addresses counts when the address is under 30 days old, it comes from that agent&apos;s email in{" "}
+        <code>listAgents</code>, it passes authentication and it isn&apos;t automated mail such as an out-of-office.
+        Anything else is dropped and logged, never answered, so a forged sender gets no bounce.
+      </Callout>
+      <p>
+        A reply isn&apos;t sent when the customer wrote again after the message the alert was about, when someone replied
+        after it (another agent, or Autopilot), when nothing was written above the quote, or for &quot;send&quot; with no
+        suggested reply. The agent&apos;s words are kept on the ticket as their internal note, and{" "}
+        <code>reply.not_sent</code> tells them why. Files attached to the email go with the reply; pictures in its body,
+        such as a signature&apos;s logo, don&apos;t. A plain reply also takes over a reply Autopilot is holding.
+      </p>
+      <p>
+        Apply <code>0010_reply_by_email</code>, and with Copilot <code>0011_alerts</code>. With Copilot drafting on arrival
+        and <code>defer</code>, the alert waits for the draft, five minutes at most, so it can carry it.
       </p>
 
       <H2 id="what-the-ticket-shows">What the ticket shows</H2>

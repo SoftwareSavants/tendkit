@@ -34,9 +34,11 @@ const SIGNATURE_LINES: RegExp[] = [
 
 /**
  * What the person wrote this time: drops quoted history, the "-- " signature and mobile
- * signatures. Falls back to the full text when trimming would leave nothing.
+ * signatures. Falls back to the full text when trimming would leave nothing, unless `strict`:
+ * then it returns "", for mail whose quoted part must never be passed on (an agent's reply to an
+ * alert quotes the alert).
  */
-export function visibleReply(text: string): string {
+export function visibleReply(text: string, options: { strict?: boolean } = {}): string {
   const lines = text.replace(/\r\n?/g, "\n").replace(BIDI_CONTROLS, "").replace(/[  ]/g, " ").split("\n");
   let end = lines.length;
   for (let i = 0; i < lines.length; i++) {
@@ -60,7 +62,23 @@ export function visibleReply(text: string): string {
     .filter((line) => !SIGNATURE_LINES.some((re) => re.test(line)))
     .join("\n")
     .trim();
-  return kept || text.trim();
+  return kept || (options.strict ? "" : text.trim());
+}
+
+/** The text above the first "-- " line, or null when there's none. */
+export function aboveSignatureLine(text: string): string | null {
+  const lines = text.replace(/\r\n?/g, "\n").replace(BIDI_CONTROLS, "").replace(/[\u00a0\u202f]/g, " ").split("\n");
+  const at = lines.findIndex((line) => /^-- ?$/.test(line));
+  return at === -1 ? null : lines.slice(0, at).join("\n").trim();
+}
+
+/**
+ * "send" on its own, in any case, with any punctuation after it, or the same in French
+ * ("envoyer") or Arabic ("إرسال", "أرسل", also written without the hamza): an agent's reply to an
+ * alert asking to send the suggested reply as it is.
+ */
+export function isSendCommand(text: string): boolean {
+  return /^(?:send|envoyer|إرسال|أرسل|ارسال|ارسل)[\s\p{P}]*$/iu.test(text.replace(BIDI_CONTROLS, "").trim());
 }
 
 /** Where mail clients put the quoted message in HTML; a signature after this belongs to the quote. */

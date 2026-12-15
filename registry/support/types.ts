@@ -131,6 +131,32 @@ export type TicketEvent = {
 
 export type Agent = { id: string; name: string; email?: string | null };
 
+/** The alert a customer's message sends your team: a new ticket, or a reply on one. */
+export type ArrivalAlert = "ticket.created" | "ticket.customer_replied";
+
+/**
+ * What an email to one of an alert's reply addresses does. "reply": the agent's words go to the
+ * customer ("send" alone sends the suggested reply as it is). "draft": the suggested reply, as the
+ * agent edited it, goes to the customer. "answer": answers the suggestion's questions, and Copilot
+ * drafts again for that agent.
+ */
+export type AgentTokenPurpose = "reply" | "draft" | "answer";
+
+/** One address an alert gave one agent, to answer from their mailbox. */
+export type AgentToken = {
+  token: string;
+  ticketId: string;
+  agentId: string;
+  purpose: AgentTokenPurpose;
+  /** The customer's message the alert was about. */
+  messageId: string;
+  /** The suggestion the alert showed, if any. */
+  suggestionId: string | null;
+  /** The provider id of the last email handled with this token, so a redelivery isn't handled twice. */
+  lastEmailId: string | null;
+  createdAt: Date;
+};
+
 export type CustomerSummary = { id: string; name: string };
 
 /** One line about a customer's account, from `directory.describeCustomer`. */
