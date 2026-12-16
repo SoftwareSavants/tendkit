@@ -226,6 +226,8 @@ export type ReplyAddresses = {
  * already_replied: someone else replied after it (another agent, or Autopilot).
  * empty: nothing was written above the quoted alert.
  * no_draft: "send", with no suggested reply to send (or it has changed since the alert).
+ * draft_sent: "Edit and send" for a suggested reply that went out already, as it was or edited:
+ *   a second copy of it. Like "send" twice, it isn't sent again.
  * unclear: "send" followed by more text: it isn't clear which to send.
  * not_sent: the ticket refused the reply (the reply window closed, too long, a file too large).
  * failed: the channel didn't take it (it's on the ticket, marked failed, to retry), or for answers,
@@ -240,6 +242,7 @@ export type NotSentReason =
   | "already_replied"
   | "empty"
   | "no_draft"
+  | "draft_sent"
   | "unclear"
   | "not_sent"
   | "failed"
@@ -1221,8 +1224,15 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       log("info", "an email reply was sent already", { ticketId: ticket.id });
       return { result: "duplicate" as const };
     }
+    const keptAsNote = async (reason: NotSentReason) =>
+      held(reason, own === null ? null : { text: own, attachmentIds: await keepAgentFiles(ticket.id, row.agentId, msg).catch(() => []) });
     const later = laterActivity(messages, row);
-    if (later) return held(later, own === null ? null : { text: own, attachmentIds: await keepAgentFiles(ticket.id, row.agentId, msg).catch(() => []) });
+    if (later) return keptAsNote(later);
+    // "Edit and send" after that suggested reply went out (by "send", or an earlier edit): a second copy of it.
+    if (row.purpose === "draft" && row.suggestionId && ai) {
+      const shown = await ai.suggestion(row.suggestionId);
+      if (shown?.status === "used" || shown?.status === "edited") return keptAsNote("draft_sent");
+    }
     let attachmentIds: string[] = [];
     try {
       if (own !== null) attachmentIds = await keepAgentFiles(ticket.id, row.agentId, msg);

@@ -179,7 +179,9 @@ export default function Email() {
         replied after it (another agent, or Autopilot), when nothing was written above the quote, or for &quot;send&quot;
         with no suggested reply. The agent&apos;s words are kept on the ticket as their internal note, and{" "}
         <code>reply.not_sent</code> tells them why. Their own earlier reply doesn&apos;t hold the next: a follow-up to the
-        same alert goes too, and the same email delivered twice goes once. Files attached to the email go with the reply;
+        same alert goes too, and the same email delivered twice goes once. A suggested reply goes out once, though:
+        after it went out, &quot;send&quot; sends nothing (<code>no_draft</code>) and an Edit and send of it is kept as
+        their note (<code>draft_sent</code>). Files attached to the email go with the reply;
         pictures in its body, such as a signature&apos;s logo, don&apos;t. A plain reply also takes over a reply Autopilot
         is holding.
       </p>

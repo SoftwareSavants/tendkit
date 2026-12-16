@@ -300,10 +300,16 @@ describe("answering from the alert with Copilot", () => {
     await t.support.ingest("email", fromAgent(addresses.reply, quoting("SEND!")));
     expect(t.email.sent.at(-1)!.text).toBe(`${DRAFT.text}\n\nDaniel`);
     expect(await t.aiStore.getSuggestion(alert.suggestion!.id)).toMatchObject({ status: "used", finalText: DRAFT.text });
-    // "send" twice sends it once: the second finds it used.
+    // "send" twice sends it once: the second finds it used. Its "Edit and send" now would be a second copy too.
     const sentOnce = t.email.sent.length;
     expect(await t.support.ingest("email", fromAgent(addresses.reply, quoting("send")))).toMatchObject({ result: "not_sent", reason: "no_draft" });
+    const late = fromAgent(addresses.draft!, `${DRAFT.text}\n\nThanks for your patience.\n\n-- \nDaniel Kim`);
+    expect(await t.support.ingest("email", late)).toMatchObject({ result: "not_sent", reason: "draft_sent" });
     expect(t.email.sent).toHaveLength(sentOnce);
+    expect(t.notifications.filter((n) => n.type === "reply.not_sent")).toMatchObject([
+      { reason: "no_draft", via: "reply", noted: false },
+      { reason: "draft_sent", via: "draft", noted: true },
+    ]);
 
     // Edit and send: the draft in a new email, ending with the "-- " line the mail app's signature goes under.
     const next = await setupDrafting();
