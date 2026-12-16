@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, gte, inArray, isNull, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, gte, inArray, isNotNull, isNull, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import type { SupportStore, TicketCounts } from "../store";
 import type { AgentToken, Attachment, Contact, Identity, Message, Ticket, TicketEvent } from "../types";
@@ -399,6 +399,53 @@ function buildStore(db: Db, created: Created | null): SupportStore {
 
     async deleteAgentTokens(before) {
       await db.delete(supportAgentTokens).where(lt(supportAgentTokens.createdAt, before));
+    },
+
+    async keepAgentAnswer(token, text, at) {
+      await db
+        .update(supportAgentTokens)
+        .set({ pendingText: text, pendingSince: at, attempts: 0, attemptedAt: null })
+        .where(eq(supportAgentTokens.token, token));
+    },
+
+    async claimAgentAnswer(token, at, staleBefore) {
+      const [row] = await db
+        .update(supportAgentTokens)
+        .set({ attempts: sql`${supportAgentTokens.attempts} + 1`, attemptedAt: at })
+        .where(
+          and(
+            eq(supportAgentTokens.token, token),
+            isNotNull(supportAgentTokens.pendingText),
+            or(isNull(supportAgentTokens.attemptedAt), lt(supportAgentTokens.attemptedAt, staleBefore))
+          )
+        )
+        .returning();
+      return row ? { ...row, purpose: row.purpose as AgentToken["purpose"] } : null;
+    },
+
+    async clearAgentAnswer(token, since) {
+      const rows = await db
+        .update(supportAgentTokens)
+        .set({ pendingText: null, pendingSince: null, attempts: 0, attemptedAt: null })
+        .where(and(eq(supportAgentTokens.token, token), eq(supportAgentTokens.pendingSince, since)))
+        .returning({ token: supportAgentTokens.token });
+      return rows.length > 0;
+    },
+
+    async listAgentAnswers({ staleBefore, limit }) {
+      const rows = await db
+        .select()
+        .from(supportAgentTokens)
+        .where(
+          and(
+            lt(supportAgentTokens.pendingSince, staleBefore),
+            isNotNull(supportAgentTokens.pendingText),
+            or(isNull(supportAgentTokens.attemptedAt), lt(supportAgentTokens.attemptedAt, staleBefore))
+          )
+        )
+        .orderBy(asc(supportAgentTokens.pendingSince))
+        .limit(limit);
+      return rows.map((row) => ({ ...row, purpose: row.purpose as AgentToken["purpose"] }));
     },
   };
   return store;

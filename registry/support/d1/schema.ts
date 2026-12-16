@@ -181,7 +181,8 @@ export const supportChannelState = sqliteTable("support_channel_state", {
 
 /**
  * Reply from the alert email: one address per agent and purpose for each alert, so a reply from
- * the agent's mailbox reaches the right ticket. Removed after 30 days by `runScheduled`.
+ * the agent's mailbox reaches the right ticket. Works for 30 days; removed after 90 by
+ * `runScheduled`, so a late reply still gets an answer.
  */
 export const supportAgentTokens = sqliteTable(
   "support_agent_tokens",
@@ -199,7 +200,14 @@ export const supportAgentTokens = sqliteTable(
     suggestionId: text("suggestion_id"),
     /** The provider id of the last email handled with this token. */
     lastEmailId: text("last_email_id"),
+    /** Answers emailed to an answer address, kept until Copilot has drafted again with them. */
+    pendingText: text("pending_text"),
+    /** When those answers arrived. */
+    pendingSince: ms("pending_since"),
+    /** Attempts at drafting with them, and when the last one started. */
+    attempts: integer("attempts").notNull().default(0),
+    attemptedAt: ms("attempted_at"),
     createdAt: createdAt(),
   },
-  (t) => [index("support_agent_tokens_created_idx").on(t.createdAt)]
+  (t) => [index("support_agent_tokens_created_idx").on(t.createdAt), index("support_agent_tokens_pending_idx").on(t.pendingSince)]
 );

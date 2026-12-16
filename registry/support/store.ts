@@ -5,6 +5,7 @@ import type {
   DeliveryStatus,
   Identity,
   Message,
+  NewAgentToken,
   Ticket,
   TicketEvent,
   TicketStatus,
@@ -80,7 +81,7 @@ export interface SupportStore {
 
   /* Reply from the alert email: the addresses alerts give agents (`0010_reply_by_email.sql`). */
 
-  insertAgentTokens(rows: Omit<AgentToken, "lastEmailId">[]): Promise<void>;
+  insertAgentTokens(rows: NewAgentToken[]): Promise<void>;
   getAgentToken(token: string): Promise<AgentToken | null>;
   /** Records that this email is being handled with the token. False when it already was: a redelivery. */
   claimAgentToken(token: string, emailId: string): Promise<boolean>;
@@ -88,6 +89,17 @@ export interface SupportStore {
   releaseAgentToken(token: string, emailId: string): Promise<void>;
   /** Removes the tokens made before `before`. */
   deleteAgentTokens(before: Date): Promise<void>;
+  /** Keeps answers emailed to an answer address until they're used, replacing any kept before: no attempt yet. */
+  keepAgentAnswer(token: string, text: string, at: Date): Promise<void>;
+  /**
+   * Starts an attempt at the kept answers: counts it, stamps it `at` and returns the row. Null
+   * when none are kept, or when an attempt started after `staleBefore` may still be running.
+   */
+  claimAgentAnswer(token: string, at: Date, staleBefore: Date): Promise<AgentToken | null>;
+  /** Forgets the answers kept `since` then. False when they're gone already, or newer ones replaced them. */
+  clearAgentAnswer(token: string, since: Date): Promise<boolean>;
+  /** Kept answers that arrived before `staleBefore`, with no attempt started since then. Oldest first. */
+  listAgentAnswers(input: { staleBefore: Date; limit: number }): Promise<AgentToken[]>;
 }
 
 export type NewContact = {

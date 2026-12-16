@@ -134,6 +134,7 @@ export async function setupAi(
   };
   return {
     support,
+    store,
     aiStore,
     email,
     fast,

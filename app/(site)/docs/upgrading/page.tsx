@@ -79,14 +79,16 @@ export default function Upgrading() {
         <li>
           <strong>Your <code>notify</code>.</strong> <code>ticket.created</code> and <code>ticket.customer_replied</code>{" "}
           gain <code>suggestion</code> and <code>replyAddresses</code>, and two types are new:{" "}
-          <code>ticket.redrafted</code> and <code>reply.not_sent</code>. Ignore the types you don&apos;t handle. With
-          AI, <code>defer</code> and drafting on arrival, the two alerts now arrive once the draft is ready, five
-          minutes later at most.
+          <code>ticket.redrafted</code> and <code>reply.not_sent</code>. Ignore the types you don&apos;t handle. Send{" "}
+          <code>reply.not_sent</code> to <code>agentId</code>&apos;s address from your directory, never to its{" "}
+          <code>from</code>. With AI, <code>defer</code> and drafting on arrival, the two alerts now arrive once the
+          draft is ready, five minutes later at most.
         </li>
         <li>
           <strong>Your own <code>SupportStore</code>.</strong> Add <code>insertAgentTokens</code>,{" "}
-          <code>getAgentToken</code>, <code>claimAgentToken</code>, <code>releaseAgentToken</code> and{" "}
-          <code>deleteAgentTokens</code>.
+          <code>getAgentToken</code>, <code>claimAgentToken</code>, <code>releaseAgentToken</code>,{" "}
+          <code>deleteAgentTokens</code>, and for answers emailed to Copilot <code>keepAgentAnswer</code>,{" "}
+          <code>claimAgentAnswer</code>, <code>clearAgentAnswer</code> and <code>listAgentAnswers</code>.
         </li>
         <li>
           <strong>Your own <code>AiStore</code>.</strong> <code>queueInsight</code> takes the alert as a fourth

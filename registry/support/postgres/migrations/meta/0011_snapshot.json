@@ -1,6 +1,6 @@
 {
-  "id": "e87fa116-e000-4e4d-b064-92d617878429",
-  "prevId": "271ccb25-6d85-44b9-8715-5f9335db5aab",
+  "id": "13ea6f46-5d34-45cc-b19d-2ad4434e5503",
+  "prevId": "ef857d83-d1ab-4392-b5ce-9f386292f30e",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -50,6 +50,31 @@
           "primaryKey": false,
           "notNull": false
         },
+        "pending_text": {
+          "name": "pending_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_since": {
+          "name": "pending_since",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "attempted_at": {
+          "name": "attempted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -64,6 +89,21 @@
           "columns": [
             {
               "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "support_agent_tokens_pending_idx": {
+          "name": "support_agent_tokens_pending_idx",
+          "columns": [
+            {
+              "expression": "pending_since",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

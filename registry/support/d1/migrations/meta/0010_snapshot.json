@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "32745706-714d-4c25-80e6-fcd4894443f0",
+  "id": "87c4df6b-dede-4259-ad79-c28063a31b07",
   "prevId": "d9a7f9dc-724c-4836-9d14-3f6ed8b2b47b",
   "tables": {
     "support_agent_tokens": {
@@ -56,6 +56,35 @@
           "notNull": false,
           "autoincrement": false
         },
+        "pending_text": {
+          "name": "pending_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "pending_since": {
+          "name": "pending_since",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "attempted_at": {
+          "name": "attempted_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -70,6 +99,13 @@
           "name": "support_agent_tokens_created_idx",
           "columns": [
             "created_at"
+          ],
+          "isUnique": false
+        },
+        "support_agent_tokens_pending_idx": {
+          "name": "support_agent_tokens_pending_idx",
+          "columns": [
+            "pending_since"
           ],
           "isUnique": false
         }

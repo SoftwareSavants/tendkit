@@ -160,21 +160,28 @@ export default function Email() {
           <strong>answer</strong>, for an Answer link, when the suggestion has questions. <code>answerMailto</code> opens an
           email with the questions numbered. Copilot matches the answers to the questions in any format, keeps them as
           approved answers, drafts again and sends <code>ticket.redrafted</code> to that agent. Nothing reaches the
-          customer.
+          customer. The answers are kept on the address until that&apos;s done, so a request cut short or a model error
+          doesn&apos;t lose them: <code>runScheduled</code> tries again after two minutes, three tries in all, then tells
+          the agent with <code>reply.not_sent</code> and keeps the answers as their note.
         </li>
       </ul>
       <Code lang="ts" code={ALERT} />
       <Callout title="Only the agent, only from their mailbox">
-        An email to these addresses counts when the address is under 30 days old, it comes from that agent&apos;s email in{" "}
-        <code>listAgents</code>, it passes authentication and it isn&apos;t automated mail such as an out-of-office.
-        Anything else is dropped and logged, never answered, so a forged sender gets no bounce.
+        An email to these addresses counts when it comes from that agent&apos;s email in <code>listAgents</code>, passes
+        authentication, isn&apos;t automated mail such as an out-of-office, and the alert is under 30 days old. When the
+        sender, the authentication or the age is wrong, nothing is sent or kept and <code>reply.not_sent</code> tells that
+        agent why (<code>wrong_sender</code>, <code>unverified</code>, <code>expired</code>, with the address it came
+        from), at their own address. Never email <code>from</code>: whoever sent it may have forged it. Automated mail,
+        and mail to an address that doesn&apos;t exist or is over 90 days old, is dropped without a word.
       </Callout>
       <p>
-        A reply isn&apos;t sent when the customer wrote again after the message the alert was about, when someone replied
-        after it (another agent, or Autopilot), when nothing was written above the quote, or for &quot;send&quot; with no
-        suggested reply. The agent&apos;s words are kept on the ticket as their internal note, and{" "}
-        <code>reply.not_sent</code> tells them why. Files attached to the email go with the reply; pictures in its body,
-        such as a signature&apos;s logo, don&apos;t. A plain reply also takes over a reply Autopilot is holding.
+        A reply isn&apos;t sent when the customer wrote again after the message the alert was about, when someone else
+        replied after it (another agent, or Autopilot), when nothing was written above the quote, or for &quot;send&quot;
+        with no suggested reply. The agent&apos;s words are kept on the ticket as their internal note, and{" "}
+        <code>reply.not_sent</code> tells them why. Their own earlier reply doesn&apos;t hold the next: a follow-up to the
+        same alert goes too, and the same email delivered twice goes once. Files attached to the email go with the reply;
+        pictures in its body, such as a signature&apos;s logo, don&apos;t. A plain reply also takes over a reply Autopilot
+        is holding.
       </p>
       <p>
         Apply <code>0010_reply_by_email</code>, and with Copilot <code>0011_alerts</code>. With Copilot drafting on arrival

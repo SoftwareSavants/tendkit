@@ -4,6 +4,7 @@ import {
   startBlockedReason,
   type Channel,
   type ChannelEvent,
+  type InboundAttachment,
   type InboundMessage,
   type OutboundAttachment,
 } from "./channel";
@@ -157,10 +158,19 @@ export interface SupportAiEngine<Api = unknown> {
   suggestion(id: string): Promise<Suggestion | null>;
   /**
    * An agent emailed answers to a suggestion's questions (from an alert's "Answer"): reads which
-   * answer goes with which question, keeps them as approved answers and drafts again. Returns
-   * the new suggestion, or null when the email answered none of the questions.
+   * answer goes with which question, keeps them as approved answers and drafts again. `answered`
+   * is false when the email answered none of the questions. `since`: when the email arrived.
+   * `retry`: an earlier attempt may have got part of the way, so nothing is kept or drafted twice;
+   * `suggestion` is then the draft that attempt made, or null when it's no longer pending.
    */
-  answerByEmail(input: { ticketId: string; suggestionId: string; agentId: string; text: string }): Promise<Suggestion | null>;
+  answerByEmail(input: {
+    ticketId: string;
+    suggestionId: string;
+    agentId: string;
+    text: string;
+    since: Date;
+    retry: boolean;
+  }): Promise<{ answered: boolean; suggestion: Suggestion | null }>;
   /** Runs `work` after the response when the engine has `defer`, otherwise now. Never throws. */
   background(work: () => Promise<void>): Promise<void>;
   listDetails(ticketIds: string[]): Promise<Map<string, { urgency: Urgency | null; summary: string | null; draftReady: boolean }>>;
@@ -197,7 +207,9 @@ export type StartTicketInput = {
 /**
  * The addresses one agent answers an alert from (see `replyAddresses` on the alert). Mail to them
  * counts only when it comes from that agent's own address, passes authentication, isn't automated
- * and arrives within 30 days.
+ * and arrives within 30 days. Otherwise nothing is sent, and that agent is told why (`reply.not_sent`),
+ * at their own address: never the sender's. Automated mail, and mail to an address that doesn't
+ * exist (or is over 90 days old), is dropped without a word.
  */
 export type ReplyAddresses = {
   /** The alert's Reply-To. A reply goes to the customer; "send" alone sends the suggested reply as it is. */
@@ -211,15 +223,30 @@ export type ReplyAddresses = {
 /**
  * Why an agent's email to an alert's address didn't reach the customer.
  * customer_wrote: the customer wrote again after the message the alert was about.
- * already_replied: someone replied after it (an agent, or Autopilot).
+ * already_replied: someone else replied after it (another agent, or Autopilot).
  * empty: nothing was written above the quoted alert.
  * no_draft: "send", with no suggested reply to send (or it has changed since the alert).
  * unclear: "send" followed by more text: it isn't clear which to send.
  * not_sent: the ticket refused the reply (the reply window closed, too long, a file too large).
- * failed: the channel didn't take it. It's on the ticket, marked failed, to retry.
+ * failed: the channel didn't take it (it's on the ticket, marked failed, to retry), or for answers,
+ *   Copilot couldn't draft again with them.
  * no_answers: none of the suggestion's questions could be matched to an answer.
+ * wrong_sender: it came from another address than the agent's (`from`), such as an alias.
+ * unverified: it came from the agent's address but failed sender authentication.
+ * expired: the alert is over 30 days old.
  */
-export type NotSentReason = "customer_wrote" | "already_replied" | "empty" | "no_draft" | "unclear" | "not_sent" | "failed" | "no_answers";
+export type NotSentReason =
+  | "customer_wrote"
+  | "already_replied"
+  | "empty"
+  | "no_draft"
+  | "unclear"
+  | "not_sent"
+  | "failed"
+  | "no_answers"
+  | "wrong_sender"
+  | "unverified"
+  | "expired";
 
 /** Mints an alert's reply addresses for one agent. Null when no email channel has a `replyAddress`, or the agent has no email. */
 export type ReplyAddressesFor = (agentId: string) => Promise<ReplyAddresses | null>;
@@ -241,10 +268,21 @@ export type SupportNotification =
    */
   | { type: "ticket.redrafted"; ticket: Ticket; message: Message; contact: Contact; suggestion: Suggestion; agentId: string; replyAddresses: ReplyAddressesFor }
   /**
-   * For `agentId` only: what they emailed to an alert's address didn't reach the customer.
-   * `noted`: their text was saved on the ticket as an internal note. `via`: which address they used.
+   * For `agentId` only, at their address from your directory (never `from`): what was emailed to
+   * one of their alert's addresses didn't reach the customer. `noted`: the text was saved on the
+   * ticket as their internal note. `via`: which address. `from`: the address it came from, when
+   * the email is at hand (null for answers handled later).
    */
-  | { type: "reply.not_sent"; ticket: Ticket; agentId: string; reason: NotSentReason; noted: boolean; via: AgentTokenPurpose; error: string | null };
+  | {
+      type: "reply.not_sent";
+      ticket: Ticket;
+      agentId: string;
+      reason: NotSentReason;
+      noted: boolean;
+      via: AgentTokenPurpose;
+      error: string | null;
+      from: string | null;
+    };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyAiPlugin = SupportAiPlugin<any>;
@@ -358,6 +396,11 @@ export type PortalMessage = {
 const DAY = 86_400_000;
 /** How long an alert's reply addresses work. */
 const AGENT_TOKEN_DAYS = 30;
+/** How long they're kept: until then, an agent who writes to an expired one is told. */
+const AGENT_TOKEN_KEEP_DAYS = 90;
+/** Answers emailed to an alert: tries at drafting again with them, and how long one may take before the next. */
+const ANSWER_ATTEMPTS = 3;
+const ANSWER_RETRY_MS = 2 * 60_000;
 /** Subjects out-of-office replies give themselves. */
 const AUTOMATIC_SUBJECT = /^(?:automatic reply|auto[- ]?reply|out of (?:the )?office|réponse automatique|absent\b|abwesenheitsnotiz|respuesta automática|رد تلقائي)/i;
 const DELIVERY_ORDER: Record<DeliveryStatus, number> = { queued: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
@@ -1099,11 +1142,12 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
   }
 
   /**
-   * An agent's email to an alert's address. It counts only when every check passes: the address
-   * is known and under 30 days old, the email comes from that agent's own address and they're
-   * still an agent, it passes authentication, and it isn't automated (an out-of-office must never
-   * reach a customer). Anything else is dropped and logged, never answered: a bounce would go to
-   * whoever forged the sender.
+   * An agent's email to an alert's address. It goes on only when every check passes: it comes from
+   * the address's own agent (their email in the directory, and they're still an agent), passes
+   * authentication, isn't automated (an out-of-office must never reach a customer), and the alert
+   * is under 30 days old. When the sender, authentication or age is wrong, nothing is kept and that
+   * agent is told why, at their own address: never the sender, who may have forged it. Automated
+   * mail, and mail to an address that doesn't exist, is dropped without a word.
    */
   async function ingestAgentEmail(msg: InboundMessage, token: string, checks: { automated: string | null; trusted: boolean }) {
     const dropped = (reason: string, ticketId?: string) => {
@@ -1113,17 +1157,26 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     if (checks.automated) return dropped(`automated (${checks.automated})`);
     // An out-of-office that forgot its headers still names itself in the subject.
     if (AUTOMATIC_SUBJECT.test(msg.subject?.trim() ?? "")) return dropped("automatic reply");
-    if (!checks.trusted) return dropped("failed authentication");
     const row = await store.getAgentToken(token);
     if (!row) return dropped("unknown address");
-    if (now().getTime() - row.createdAt.getTime() > AGENT_TOKEN_DAYS * DAY) return dropped("expired address", row.ticketId);
     const agent = (await directory.listAgents()).find((a) => a.id === row.agentId);
-    if (!agent?.email || agent.email.trim().toLowerCase() !== msg.from.address.trim().toLowerCase()) {
-      return dropped("not from the agent's address", row.ticketId);
-    }
+    // Nobody to tell: they're no longer an agent.
+    if (!agent?.email) return dropped("no longer an agent", row.ticketId);
+    const problem: NotSentReason | null =
+      agent.email.trim().toLowerCase() !== msg.from.address.trim().toLowerCase()
+        ? "wrong_sender"
+        : !checks.trusted
+          ? "unverified"
+          : now().getTime() - row.createdAt.getTime() > AGENT_TOKEN_DAYS * DAY
+            ? "expired"
+            : null;
     if (!(await store.claimAgentToken(token, msg.providerMessageId))) return { result: "duplicate" as const };
     try {
-      return await handleAgentEmail(msg, row);
+      if (!problem) return await handleAgentEmail(msg, row);
+      log("warn", "an email to an alert's address was dropped", { reason: problem, ticketId: row.ticketId });
+      const ticket = await store.getTicket(row.ticketId);
+      if (!ticket) return { result: "ignored" as const, reason: "agent_email" };
+      return await notSent(ticket, row, problem, null, { from: msg.from.address });
     } catch (error) {
       // Handled again when the provider redelivers it.
       await store.releaseAgentToken(token, msg.providerMessageId).catch(() => {});
@@ -1134,66 +1187,103 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
   async function handleAgentEmail(msg: InboundMessage, row: AgentToken) {
     const ticket = await store.getTicket(row.ticketId);
     if (!ticket) return { result: "ignored" as const, reason: "agent_email" };
+    const from = msg.from.address;
+    const held = (reason: NotSentReason, note: { text: string; attachmentIds?: string[] } | null, error: string | null = null) =>
+      notSent(ticket, row, reason, note, { error, from });
     const full = (msg.text?.trim() ? msg.text : msg.html ? htmlToText(msg.html) : "").trim();
     // A reply quotes the alert: only what's above the quote is the agent's, and never the quote
     // itself. The links' emails end with a "-- " line: only what's above it is.
     const above = row.purpose === "reply" ? null : aboveSignatureLine(full);
     const written = withoutSignature(above ?? visibleReply(full, { strict: true }), signatureFromHtml(msg.html)).trim();
-    if (row.purpose === "answer") return answerFromEmail(ticket, row, written);
+    if (row.purpose === "answer") return answerFromEmail(ticket, row, written, from);
 
     const lines = written.split("\n").map((line) => line.trim()).filter(Boolean);
     const command = lines.length === 1 && isSendCommand(lines[0]!);
     // "Send" and then more: their signature, or a reply that starts with the word. Neither is sent.
-    if (row.purpose === "reply" && !command && lines.length > 1 && isSendCommand(lines[0]!)) {
-      return notSent(ticket, row, "unclear", { text: written });
-    }
+    if (row.purpose === "reply" && !command && lines.length > 1 && isSendCommand(lines[0]!)) return held("unclear", { text: written });
     let text = written;
     let suggestionId = row.purpose === "draft" ? row.suggestionId : null;
     if (command) {
       const shown = row.suggestionId && ai ? await ai.suggestion(row.suggestionId) : null;
       if (!shown || shown.ticketId !== ticket.id || shown.status !== "pending" || shown.kind !== "draft" || !shown.text?.trim()) {
-        return notSent(ticket, row, "no_draft", null);
+        return held("no_draft", null);
       }
       text = shown.text;
       suggestionId = shown.id;
     }
-    if (!text) return notSent(ticket, row, "empty", null);
+    if (!text) return held("empty", null);
 
     // The draft is on the ticket already: only words the agent wrote are kept as a note.
     const own = command ? null : text;
-    const later = laterActivity(await store.listMessages(ticket.id, { includeNotes: false }), row.messageId);
-    if (later) return notSent(ticket, row, later, own === null ? null : { text: own, attachmentIds: await keepAgentFiles(ticket.id, row.agentId, msg).catch(() => []) });
+    const messages = await store.listMessages(ticket.id, { includeNotes: false });
+    // The provider delivered this email again, after a newer one from the agent: it went out already.
+    if (own !== null && sentAlready(messages, row, own, agentFiles(msg))) {
+      log("info", "an email reply was sent already", { ticketId: ticket.id });
+      return { result: "duplicate" as const };
+    }
+    const later = laterActivity(messages, row);
+    if (later) return held(later, own === null ? null : { text: own, attachmentIds: await keepAgentFiles(ticket.id, row.agentId, msg).catch(() => []) });
     let attachmentIds: string[] = [];
     try {
       if (own !== null) attachmentIds = await keepAgentFiles(ticket.id, row.agentId, msg);
       const sent = await reply({ ticketId: ticket.id, agentId: row.agentId, text, attachmentIds, suggestionId });
-      if (sent.message.deliveryStatus === "failed") return notSent(ticket, row, "failed", null, sent.message.deliveryError);
+      if (sent.message.deliveryStatus === "failed") return held("failed", null, sent.message.deliveryError);
       return { result: "replied" as const, ticketId: ticket.id };
     } catch (error) {
       if (!(error instanceof SupportError)) throw error;
-      return notSent(ticket, row, "not_sent", own === null ? null : { text: own, attachmentIds }, error.message);
+      return held("not_sent", own === null ? null : { text: own, attachmentIds }, error.message);
     }
   }
 
-  /** Whether the customer wrote again, or someone replied, after the message an alert was about. */
-  function laterActivity(messages: Message[], messageId: string): NotSentReason | null {
-    const about = messages.find((m) => m.id === messageId);
-    if (!about) return "not_sent";
+  /** The replies the agent's email would follow: what was written on the ticket after the alert's message. */
+  function afterAlert(messages: Message[], row: AgentToken) {
+    const about = messages.find((m) => m.id === row.messageId);
+    if (!about) return null;
     // Automatic mail doesn't count: an acknowledgement, an out-of-office. A message from the same
     // moment counts as later: when in doubt, nothing is sent.
-    const later = messages.filter(
-      (m) => m.id !== about.id && m.kind !== "note" && !m.auto && m.createdAt.getTime() >= about.createdAt.getTime()
-    );
-    if (later.some((m) => m.kind === "inbound")) return "customer_wrote";
-    return later.length ? "already_replied" : null;
+    return messages.filter((m) => m.id !== about.id && m.kind !== "note" && !m.auto && m.createdAt.getTime() >= about.createdAt.getTime());
   }
 
-  /** The files on an agent's email, as uploads for their reply. Pictures in the body (a signature's logo) stay out. */
+  /**
+   * Whether the customer wrote again, or someone else replied (another agent, Autopilot), after
+   * the message an alert was about. The agent's own replies don't count: a second one adds to the first.
+   */
+  function laterActivity(messages: Message[], row: AgentToken): NotSentReason | null {
+    const later = afterAlert(messages, row);
+    if (!later) return "not_sent";
+    if (later.some((m) => m.kind === "inbound")) return "customer_wrote";
+    return later.some((m) => m.authorId !== row.agentId) ? "already_replied" : null;
+  }
+
+  /**
+   * Whether the agent already sent this very reply, the same words and files, after the alert's
+   * message. One that failed doesn't count: sending it again is how they retry.
+   */
+  function sentAlready(messages: Message[], row: AgentToken, text: string, files: InboundAttachment[]) {
+    const words = (value: string) => value.replace(/\s+/g, " ").trim();
+    const names = (list: string[]) => [...list].sort().join("\n");
+    return (afterAlert(messages, row) ?? []).some(
+      (m) =>
+        m.kind === "outbound" &&
+        m.authorId === row.agentId &&
+        m.deliveryStatus !== "failed" &&
+        words(m.text) === words(text) &&
+        names(m.attachments.filter((a) => !a.inline).map((a) => a.filename)) === names(files.map((f) => f.filename))
+    );
+  }
+
+  /** The files an agent's email carries for the customer. Pictures in the body (a signature's logo) stay out. */
+  function agentFiles(msg: InboundMessage) {
+    return (msg.attachments ?? []).filter((file) => {
+      const cid = file.contentId?.replace(/^<|>$/g, "");
+      return !file.inline && !(cid && msg.html?.includes(`cid:${cid}`));
+    });
+  }
+
+  /** The files on an agent's email, as uploads for their reply. */
   async function keepAgentFiles(ticketId: string, agentId: string, msg: InboundMessage) {
     const ids: string[] = [];
-    for (const file of msg.attachments ?? []) {
-      const cid = file.contentId?.replace(/^<|>$/g, "");
-      if (file.inline || (cid && msg.html?.includes(`cid:${cid}`))) continue;
+    for (const file of agentFiles(msg)) {
       let bytes: Uint8Array;
       try {
         bytes = await file.read();
@@ -1206,13 +1296,16 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     return ids;
   }
 
-  /** Tells the agent what they emailed didn't reach the customer, and keeps their words as a note. */
+  /**
+   * Tells the address's agent that what was emailed to it didn't reach the customer, and keeps
+   * `note` (their own words) as their internal note.
+   */
   async function notSent(
     ticket: Ticket,
     row: AgentToken,
     reason: NotSentReason,
     note: { text: string; attachmentIds?: string[] } | null,
-    error: string | null = null
+    { error = null, from = null }: { error?: string | null; from?: string | null } = {}
   ) {
     let noted = false;
     if (note?.text.trim()) {
@@ -1224,43 +1317,106 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       }
     }
     log("info", "an email reply wasn't sent", { ticketId: ticket.id, reason });
-    await safeNotify({ type: "reply.not_sent", ticket, agentId: row.agentId, reason, noted, via: row.purpose, error });
+    await safeNotify({ type: "reply.not_sent", ticket, agentId: row.agentId, reason, noted, via: row.purpose, error, from });
     return { result: "not_sent" as const, reason, ticketId: ticket.id };
   }
 
-  /** Answers emailed to a suggestion's questions: Copilot drafts again, and the agent gets the new draft. Nothing reaches the customer. */
-  async function answerFromEmail(ticket: Ticket, row: AgentToken, text: string) {
-    if (!text) return notSent(ticket, row, "empty", null);
+  /**
+   * Answers emailed to a suggestion's questions: kept on the address first, so the work outlives
+   * the request it arrived in, then Copilot drafts again and the agent gets the new draft.
+   * Nothing reaches the customer.
+   */
+  async function answerFromEmail(ticket: Ticket, row: AgentToken, text: string, from: string) {
+    if (!text) return notSent(ticket, row, "empty", null, { from });
     const engine = ai;
-    const suggestionId = row.suggestionId;
-    if (!engine || !suggestionId) return notSent(ticket, row, "no_answers", { text });
-    // The model takes a while: after the response where the app can, so the provider doesn't time out.
-    await engine.background(async () => {
-      try {
-        const suggestion = await engine.answerByEmail({ ticketId: ticket.id, suggestionId, agentId: row.agentId, text });
-        if (!suggestion) {
-          await notSent(ticket, row, "no_answers", { text });
-          return;
-        }
-        const fresh = (await store.getTicket(ticket.id)) ?? ticket;
-        const message = await store.getMessage(suggestion.basedOnMessageId);
-        const contact = await store.getContact(fresh.contactId);
-        if (!message || !contact) return;
-        await safeNotify({
-          type: "ticket.redrafted",
-          ticket: fresh,
-          message,
-          contact,
-          suggestion,
-          agentId: row.agentId,
-          replyAddresses: replyAddressesFor(fresh, message.id, suggestion),
-        });
-      } catch (error) {
-        log("error", "answers sent by email couldn't be used", { ticketId: ticket.id, error: String(error) });
-        await notSent(ticket, row, "failed", { text }, error instanceof SupportError ? error.message : null);
-      }
-    });
+    if (!engine || !row.suggestionId) return notSent(ticket, row, "no_answers", { text }, { from });
+    await store.keepAgentAnswer(row.token, text, now());
+    // The model takes a while: after the response where the app can. `runScheduled` finishes what doesn't.
+    await engine.background(() => answerAttempt(row.token));
     return { result: "answered" as const, ticketId: ticket.id };
+  }
+
+  /**
+   * One attempt at the answers kept on an address. Only one runs at a time. An error leaves them
+   * kept, for `runScheduled` to try again; after the last try, the agent is told.
+   */
+  async function answerAttempt(token: string) {
+    const engine = ai;
+    if (!engine) return;
+    const at = now();
+    const row = await store.claimAgentAnswer(token, at, new Date(at.getTime() - ANSWER_RETRY_MS));
+    if (!row?.pendingText || !row.pendingSince) return;
+    const { pendingText: text, pendingSince: since } = row;
+    const ticket = await store.getTicket(row.ticketId);
+    if (!ticket || !row.suggestionId) {
+      await store.clearAgentAnswer(token, since);
+      return;
+    }
+    let result: { answered: boolean; suggestion: Suggestion | null };
+    try {
+      result = await engine.answerByEmail({
+        ticketId: ticket.id,
+        suggestionId: row.suggestionId,
+        agentId: row.agentId,
+        text,
+        since,
+        retry: row.attempts > 1,
+      });
+    } catch (error) {
+      // A refusal won't change on another try; anything else gets three.
+      const last = error instanceof SupportError || row.attempts >= ANSWER_ATTEMPTS;
+      log(last ? "error" : "warn", "answers sent by email couldn't be used", { ticketId: ticket.id, attempt: row.attempts, error: String(error) });
+      if (last && (await store.clearAgentAnswer(token, since))) {
+        await notSent(ticket, row, "failed", { text }, { error: error instanceof SupportError ? error.message : null });
+      }
+      return;
+    }
+    // Cleared before anyone hears of it: a later attempt never tells them twice.
+    if (!(await store.clearAgentAnswer(token, since))) return;
+    if (!result.answered) {
+      await notSent(ticket, row, "no_answers", { text });
+      return;
+    }
+    if (result.suggestion) await notifyRedrafted(ticket, row.agentId, result.suggestion);
+  }
+
+  /** Emailed answers whose last attempt didn't finish within two minutes: tried again, or given up on after the third. */
+  async function retryAgentAnswers() {
+    let retried = 0;
+    for (const row of await store.listAgentAnswers({ staleBefore: new Date(now().getTime() - ANSWER_RETRY_MS), limit: 20 })) {
+      try {
+        if (row.attempts < ANSWER_ATTEMPTS) {
+          await answerAttempt(row.token);
+          retried++;
+          continue;
+        }
+        // The last try never finished.
+        if (!row.pendingText || !row.pendingSince || !(await store.clearAgentAnswer(row.token, row.pendingSince))) continue;
+        log("error", "answers sent by email couldn't be used", { ticketId: row.ticketId, attempt: row.attempts, error: "the last attempt didn't finish" });
+        const ticket = await store.getTicket(row.ticketId);
+        if (ticket) await notSent(ticket, row, "failed", { text: row.pendingText });
+      } catch (error) {
+        log("error", "retrying answers sent by email failed", { ticketId: row.ticketId, error: String(error) });
+      }
+    }
+    return retried;
+  }
+
+  /** The new draft, for the agent whose emailed answers it used. */
+  async function notifyRedrafted(ticket: Ticket, agentId: string, suggestion: Suggestion) {
+    const fresh = (await store.getTicket(ticket.id)) ?? ticket;
+    const message = await store.getMessage(suggestion.basedOnMessageId);
+    const contact = await store.getContact(fresh.contactId);
+    if (!message || !contact) return;
+    await safeNotify({
+      type: "ticket.redrafted",
+      ticket: fresh,
+      message,
+      contact,
+      suggestion,
+      agentId,
+      replyAddresses: replyAddressesFor(fresh, message.id, suggestion),
+    });
   }
 
   // --------------------------------------------------------------- outbound
@@ -2349,7 +2505,10 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     return ai.signal(input);
   }
 
-  /** Run every few minutes: polls channels, renews subscriptions, fails sends that never finished, removes old reply addresses. */
+  /**
+   * Run every few minutes: polls channels, renews subscriptions, fails sends that never finished,
+   * removes old reply addresses, and with Copilot, retries answers emailed to an alert.
+   */
   async function runScheduled() {
     const summary: Record<string, string> = {};
     for (const ch of options.channels) {
@@ -2367,7 +2526,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       }
     }
     try {
-      await store.deleteAgentTokens(new Date(now().getTime() - AGENT_TOKEN_DAYS * DAY));
+      await store.deleteAgentTokens(new Date(now().getTime() - AGENT_TOKEN_KEEP_DAYS * DAY));
     } catch (error) {
       log("warn", "removing old reply addresses failed (is 0010_reply_by_email applied?)", { error: String(error) });
     }
@@ -2377,12 +2536,19 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     }
     let aiSummary: Record<string, unknown> | undefined;
     if (ai) {
+      let emailedAnswers = 0;
+      try {
+        emailedAnswers = await retryAgentAnswers();
+      } catch (error) {
+        log("warn", "retrying answers sent by email failed (is 0010_reply_by_email applied?)", { error: String(error) });
+      }
       try {
         aiSummary = await ai.runScheduled();
       } catch (error) {
         log("error", "ai: scheduled work failed", { error: String(error) });
         aiSummary = { error: String(error) };
       }
+      if (emailedAnswers) aiSummary = { ...aiSummary, emailedAnswers };
     }
     return { channels: summary, staleFailed: stale.length, ...(aiSummary ? { ai: aiSummary } : {}) };
   }

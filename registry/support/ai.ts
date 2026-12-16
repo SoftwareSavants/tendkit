@@ -3278,13 +3278,42 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
       return row ? asSuggestion(row) : null;
     },
 
-    async answerByEmail({ ticketId, suggestionId, agentId, text }: { ticketId: string; suggestionId: string; agentId: string; text: string }) {
+    async answerByEmail({
+      ticketId,
+      suggestionId,
+      agentId,
+      text,
+      since,
+      retry,
+    }: {
+      ticketId: string;
+      suggestionId: string;
+      agentId: string;
+      text: string;
+      since: Date;
+      retry: boolean;
+    }) {
       const asked = await store.getSuggestion(suggestionId);
-      if (!asked || asked.ticketId !== ticketId || !asked.questions.length) return null;
-      const answers = await readAnswers(asked.questions, text);
-      if (!answers.length) return null;
+      if (!asked || asked.ticketId !== ticketId || !asked.questions.length) return { answered: false, suggestion: null };
       // Emailed answers are kept, as the reply box keeps them by default.
-      return api.answerQuestions({ ticketId, suggestionId, answers: answers.map((answer) => ({ ...answer, remember: true })), actorId: agentId });
+      let remember = true;
+      if (retry) {
+        // An earlier attempt may have stopped part of the way: its answers are kept already.
+        const kept = (await store.listAnswers()).some(
+          (a) => a.ticketId === ticketId && a.createdBy === agentId && a.createdAt.getTime() >= since.getTime()
+        );
+        if (kept && asked.status !== "pending") {
+          // It drafted again too: that draft, unless something has replaced it since.
+          const current = await store.pendingSuggestion(ticketId);
+          return { answered: true, suggestion: current && current.createdAt.getTime() >= since.getTime() ? current : null };
+        }
+        // It stopped before drafting: draft without keeping them twice.
+        remember = !kept;
+      }
+      const answers = await readAnswers(asked.questions, text);
+      if (!answers.length) return { answered: false, suggestion: null };
+      const suggestion = await api.answerQuestions({ ticketId, suggestionId, answers: answers.map((answer) => ({ ...answer, remember })), actorId: agentId });
+      return { answered: true, suggestion };
     },
 
     async background(work: () => Promise<void>) {

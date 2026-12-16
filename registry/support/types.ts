@@ -154,8 +154,19 @@ export type AgentToken = {
   suggestionId: string | null;
   /** The provider id of the last email handled with this token, so a redelivery isn't handled twice. */
   lastEmailId: string | null;
+  /**
+   * Answers emailed to an answer address, kept until Copilot has drafted again with them, so the
+   * work survives the request it arrived in. `pendingSince`: when they arrived. `attempts` and
+   * `attemptedAt`: the tries so far, and when the last one started.
+   */
+  pendingText: string | null;
+  pendingSince: Date | null;
+  attempts: number;
+  attemptedAt: Date | null;
   createdAt: Date;
 };
+
+export type NewAgentToken = Pick<AgentToken, "token" | "ticketId" | "agentId" | "purpose" | "messageId" | "suggestionId" | "createdAt">;
 
 export type CustomerSummary = { id: string; name: string };
 

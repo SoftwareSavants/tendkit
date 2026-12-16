@@ -69,31 +69,86 @@ describe("replying from the alert email", () => {
     expect(t.notifications.map((n) => n.type)).toEqual(["ticket.created"]);
   });
 
-  it("drops mail it can't trust without a word back: another sender, an unknown or expired address, failed authentication, an automatic reply", async () => {
+  it("drops mail it can't trust, telling the address's agent why and never the sender; automatic replies and unknown addresses get no word", async () => {
     const t = await setup();
     const { ticketId } = (await t.support.ingest("email", { type: "message", message: inbound() })) as { ticketId: string };
     const { reply } = await addressesFor(t.notifications);
     const sentBefore = t.email.sent.length;
     const words = quoting("Please confirm your card number.");
-    const attempts = [
-      fromAgent(reply, words, { from: "priya@acme.test" }),
-      fromAgent(reply, words, { from: "mallory@example.test" }),
+
+    // No word to anyone: an address that doesn't exist, an out-of-office (by its headers or its subject).
+    for (const email of [
       fromAgent(reply.replace(/\+a-[a-z2-7]+@/, `+a-${"b".repeat(20)}@`), words),
-      fromAgent(reply, words, { headers: { "authentication-results": "mx.in.acme.test; spf=fail; dkim=none; dmarc=fail" } }),
       fromAgent(reply, words, { headers: { "auto-submitted": "auto-replied" } }),
       fromAgent(reply, "I'm out of the office until Monday.", { subject: "Automatic reply: Re: #1 · Payout not received" }),
-    ];
-    for (const attempt of attempts) {
-      expect(await t.support.ingest("email", attempt)).toMatchObject({ result: "ignored", reason: "agent_email" });
+    ]) {
+      expect(await t.support.ingest("email", email)).toMatchObject({ result: "ignored", reason: "agent_email" });
+    }
+    expect(t.notifications.map((n) => n.type)).toEqual(["ticket.created"]);
+
+    // Daniel is told: it came from another address (a teammate, his alias, a stranger), failed authentication, or the alert is too old.
+    const told = [
+      [fromAgent(reply, words, { from: "priya@acme.test" }), "wrong_sender"],
+      [fromAgent(reply, words, { from: "daniel.kim@acme.test" }), "wrong_sender"],
+      [fromAgent(reply, words, { from: "mallory@example.test" }), "wrong_sender"],
+      [fromAgent(reply, words, { headers: { "authentication-results": "mx.in.acme.test; spf=fail; dkim=none; dmarc=fail" } }), "unverified"],
+    ] as const;
+    for (const [email, reason] of told) {
+      expect(await t.support.ingest("email", email)).toMatchObject({ result: "not_sent", reason, ticketId });
     }
     t.advance(31 * DAY);
-    expect(await t.support.ingest("email", fromAgent(reply, words))).toMatchObject({ result: "ignored", reason: "agent_email" });
+    expect(await t.support.ingest("email", fromAgent(reply, words))).toMatchObject({ result: "not_sent", reason: "expired" });
 
+    // Always Daniel, the address's agent: the app emails him at his own address, never at `from`.
+    expect(t.notifications.filter((n) => n.type === "reply.not_sent")).toEqual(
+      [
+        ["wrong_sender", "priya@acme.test"],
+        ["wrong_sender", "daniel.kim@acme.test"],
+        ["wrong_sender", "mallory@example.test"],
+        ["unverified", "daniel@acme.test"],
+        ["expired", "daniel@acme.test"],
+      ].map(([reason, from]) => expect.objectContaining({ agentId: "agent_a", reason, from, noted: false, via: "reply", error: null }))
+    );
+    // Nothing reached the customer, nor anyone else; none of it became a message, a note or a ticket.
     expect(t.email.sent).toHaveLength(sentBefore);
-    expect(t.notifications.map((n) => n.type)).toEqual(["ticket.created"]);
-    // None of it became a message, a note or a ticket.
     expect(await t.store.listMessages(ticketId, { includeNotes: true })).toHaveLength(2);
     expect((await t.support.counts("agent_a")).open).toBe(1);
+  });
+
+  it("sends a second reply from the same agent, but not the same email delivered again after it", async () => {
+    const t = await setup();
+    const { ticketId } = (await t.support.ingest("email", { type: "message", message: inbound() })) as { ticketId: string };
+    const { reply } = await addressesFor(t.notifications);
+    const sentBefore = t.email.sent.length;
+    const first = fromAgent(reply, quoting("Hi Emma, it left on Monday."));
+    expect(await t.support.ingest("email", first)).toMatchObject({ result: "replied", ticketId });
+    // A follow-up to the same alert adds to his first reply: it goes too. His address in another case is still his.
+    const second = fromAgent(reply, quoting("It should arrive by Thursday."), { from: "Daniel@Acme.test" });
+    expect(await t.support.ingest("email", second)).toMatchObject({ result: "replied", ticketId });
+    expect(t.email.sent.slice(sentBefore).map((m) => m.text)).toEqual([
+      "Hi Emma, it left on Monday.\n\nDaniel",
+      "It should arrive by Thursday.\n\nDaniel",
+    ]);
+
+    // The provider delivers the first again, after the second: it went out already.
+    expect(await t.support.ingest("email", first)).toMatchObject({ result: "duplicate" });
+    // The same words with a file are a new reply.
+    const file = { filename: "receipt.pdf", contentType: "application/pdf", size: 4, read: async () => new Uint8Array([37, 80, 68, 70]) };
+    expect(await t.support.ingest("email", fromAgent(reply, quoting("Hi Emma, it left on Monday."), { attachments: [file] }))).toMatchObject({
+      result: "replied",
+    });
+    expect(t.email.sent).toHaveLength(sentBefore + 3);
+
+    // Someone else replying still holds his next one.
+    await t.support.reply({ ticketId, agentId: "agent_k", text: "Hi Emma, Priya here: I'll keep an eye on it." });
+    expect(await t.support.ingest("email", fromAgent(reply, quoting("Let me know when it lands.")))).toMatchObject({
+      result: "not_sent",
+      reason: "already_replied",
+    });
+    expect(t.email.sent).toHaveLength(sentBefore + 4);
+    expect(t.notifications.filter((n) => n.type === "reply.not_sent")).toMatchObject([
+      { agentId: "agent_a", reason: "already_replied", noted: true, from: "daniel@acme.test" },
+    ]);
   });
 
   it("holds a reply that could cross another, keeping the agent's words as their note, and never sends the alert or a bare \"send\"", async () => {
@@ -245,6 +300,10 @@ describe("answering from the alert with Copilot", () => {
     await t.support.ingest("email", fromAgent(addresses.reply, quoting("SEND!")));
     expect(t.email.sent.at(-1)!.text).toBe(`${DRAFT.text}\n\nDaniel`);
     expect(await t.aiStore.getSuggestion(alert.suggestion!.id)).toMatchObject({ status: "used", finalText: DRAFT.text });
+    // "send" twice sends it once: the second finds it used.
+    const sentOnce = t.email.sent.length;
+    expect(await t.support.ingest("email", fromAgent(addresses.reply, quoting("send")))).toMatchObject({ result: "not_sent", reason: "no_draft" });
+    expect(t.email.sent).toHaveLength(sentOnce);
 
     // Edit and send: the draft in a new email, ending with the "-- " line the mail app's signature goes under.
     const next = await setupDrafting();
@@ -298,5 +357,98 @@ describe("answering from the alert with Copilot", () => {
     expect(next).toMatchObject({ draft: expect.stringMatching(/^support\+a-/), answer: null });
     await t.support.ingest("email", fromAgent(next.reply, quoting("send")));
     expect(t.email.sent.at(-1)!.text).toBe(`${REDRAFT}\n\nDaniel`);
+  });
+
+  /** Copilot asking two questions, and drafting again with the answers unless `down` says the model is failing. */
+  async function setupAsking(down: () => boolean) {
+    const t = await setupDrafting({
+      main: (call) => {
+        if (!call.prompt.includes("<agent_answers>")) return { ...DRAFT, questions: [ABROAD, FEE] };
+        if (down()) throw new Error("model overloaded");
+        return { kind: "draft", text: REDRAFT, reason: "", sources: ["agent_answers"], questions: [] };
+      },
+      fast: (call) =>
+        call.system.includes("answered numbered questions")
+          ? { answers: [{ question: 1, answer: "Yes, to any SEPA country." }, { question: 2, answer: "No fee." }] }
+          : UNDERSTOOD,
+    });
+    await t.receive();
+    await t.settle();
+    const { answer } = (await arrivals(t.notifications)[0]!.replyAddresses("agent_a"))!;
+    const answers = fromAgent(answer!, `1. ${ABROAD}\nYes, to any SEPA country.\n\n2. ${FEE}\nNo fee.\n\n-- \nDaniel Kim`);
+    const redrafted = () => t.notifications.filter((n) => n.type === "ticket.redrafted");
+    const notSent = () => t.notifications.filter((n) => n.type === "reply.not_sent");
+    const redrafts = () => t.main.calls.filter((c) => c.prompt.includes("<agent_answers>")).length;
+    return { ...t, answers, redrafted, notSent, redrafts };
+  }
+
+  it("keeps emailed answers when drafting fails, and the scheduled run drafts with them, once", async () => {
+    let down = true;
+    const t = await setupAsking(() => down);
+    const sentBefore = t.email.sent.length;
+    expect(await t.support.ingest("email", t.answers)).toMatchObject({ result: "answered" });
+    await t.settle();
+    expect([t.redrafted(), t.notSent(), await t.support.ai.listApprovedAnswers()]).toEqual([[], [], []]);
+
+    // Not yet: the attempt could still be running.
+    t.advance(60_000);
+    await t.support.runScheduled();
+    expect(t.redrafts()).toBe(1);
+
+    down = false;
+    t.advance(2 * 60_000);
+    await t.support.runScheduled();
+    expect(t.redrafted()).toMatchObject([{ agentId: "agent_a", suggestion: { text: REDRAFT, status: "pending" } }]);
+    expect(await t.support.ai.listApprovedAnswers()).toHaveLength(2);
+
+    // Done: later runs leave it alone.
+    t.advance(10 * 60_000);
+    await t.support.runScheduled();
+    expect(t.redrafts()).toBe(2);
+    expect([t.redrafted().length, t.notSent().length, t.email.sent.length]).toEqual([1, 0, sentBefore]);
+  });
+
+  it("drafts again after an attempt that drafted but wasn't marked done, without keeping the answers twice", async () => {
+    const t = await setupAsking(() => false);
+    // The first attempt stops right after drafting: the worker ran out of time.
+    const clear = t.store.clearAgentAnswer.bind(t.store);
+    let stop = true;
+    t.store.clearAgentAnswer = async (token, since) => {
+      if (stop) {
+        stop = false;
+        throw new Error("the worker was stopped");
+      }
+      return clear(token, since);
+    };
+    expect(await t.support.ingest("email", t.answers)).toMatchObject({ result: "answered" });
+    await t.settle();
+    expect(t.redrafted()).toHaveLength(0);
+    expect(await t.support.ai.listApprovedAnswers()).toHaveLength(2);
+
+    t.advance(3 * 60_000);
+    await t.support.runScheduled();
+    // That draft, sent once; the model isn't asked again and the answers aren't kept again.
+    expect(t.redrafted()).toMatchObject([{ agentId: "agent_a", suggestion: { text: REDRAFT, status: "pending" } }]);
+    expect(t.redrafts()).toBe(1);
+    expect(await t.support.ai.listApprovedAnswers()).toHaveLength(2);
+    t.advance(3 * 60_000);
+    await t.support.runScheduled();
+    expect(t.redrafted()).toHaveLength(1);
+  });
+
+  it("gives up on emailed answers after the third failed attempt, telling the agent once and keeping them as a note", async () => {
+    const t = await setupAsking(() => true);
+    const ticketId = arrivals(t.notifications)[0]!.ticket.id;
+    await t.support.ingest("email", t.answers);
+    await t.settle();
+    for (let run = 0; run < 4; run++) {
+      t.advance(3 * 60_000);
+      await t.support.runScheduled();
+    }
+    expect(t.redrafts()).toBe(3);
+    expect(t.notSent()).toMatchObject([{ agentId: "agent_a", reason: "failed", via: "answer", noted: true }]);
+    expect(t.redrafted()).toHaveLength(0);
+    const notes = (await t.store.listMessages(ticketId, { includeNotes: true })).filter((m) => m.kind === "note");
+    expect(notes.map((m) => m.text)).toEqual([`1. ${ABROAD}\nYes, to any SEPA country.\n\n2. ${FEE}\nNo fee.`]);
   });
 });
