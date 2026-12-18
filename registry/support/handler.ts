@@ -1,0 +1,960 @@
+/**
+ * The API route for the support screens and the portal, your channels' webhooks and your
+ * scheduler. Mount it once, behind your own sign-in:
+ *
+ *   // app/api/support/[...tendkit]/route.ts
+ *   const handler = createSupportHandler({ support, agent, customer, cronSecret: process.env.CRON_SECRET });
+ *   export const GET = handler;
+ *   export const POST = handler;
+ *
+ *   POST /agent/<method>      the inbox: every SupportClient method
+ *   POST /agent/ai/<method>   AI: every SupportAiClient method, when createSupport has `ai`
+ *   POST /agent/session       the signed-in agent: { id, ai }
+ *   POST /portal/<method>     the portal: every SupportPortalClient method, with `customer`
+ *   GET|POST /webhooks/<id>   a channel's webhook, passed on untouched
+ *   GET|POST /cron            runScheduled, with Authorization: Bearer <cronSecret>
+ *   GET /files                downloads signed by diskStorage, with `files`
+ *
+ * It takes a Request and returns a Response, using only fetch and WebCrypto: it runs on Workers,
+ * Node, Bun and Deno, under Next.js, Hono or any router that hands over the Request.
+ *
+ * Who is calling comes from `agent()` and `customer()`, never from the request: every agent id,
+ * customer id and user id the service sees is set here, and each input is rebuilt field by field.
+ * Agent and portal calls must carry the header `x-tendkit: 1`, which a page on another site can't
+ * send without CORS, and this route never allows CORS.
+ */
+
+import { SupportError, type Support } from "./service";
+import type { Agent, Urgency } from "./types";
+
+type Log = (level: "info" | "warn" | "error", message: string, data?: Record<string, unknown>) => void;
+
+/** The signed-in customer, from your session. */
+export type SupportCustomer = {
+  /** Their account in your product: the id your directory files tickets under. */
+  customerId: string;
+  /** The person signed in. */
+  userId: string;
+  /** Where your team's replies go. Writing a request needs one. */
+  email: string;
+  name?: string | null;
+  /** The language they use your product in, such as "fr", for the labels the Ask box names. */
+  locale?: string | null;
+  /** Sees every request of their account, not only their own: an account admin, say. Default false. */
+  seesAll?: boolean;
+};
+
+/** Downloads the route serves at `<basePath>/files`, from links your storage signed. `diskStorage` is one. */
+export interface SupportFiles {
+  /** The file a link points to, or null when the link was changed, has expired or the file is gone. */
+  open(url: URL): Promise<{ body: Uint8Array; contentType: string; filename: string } | null>;
+}
+
+export type SupportHandlerOptions = {
+  /** Your service, or a function that creates it for a request (on Workers, from the request's bindings). */
+  support: SupportService | ((request: Request) => SupportService | Promise<SupportService>);
+  /**
+   * The signed-in agent's id, from your session, or null when nobody is signed in. Only ids that
+   * `directory.listAgents()` returns get in.
+   */
+  agent(request: Request): Promise<{ id: string } | null>;
+  /** The signed-in customer, from your session, or null. Leave it out and there are no portal routes. */
+  customer?(request: Request): Promise<SupportCustomer | null>;
+  /** What your scheduler sends as `Authorization: Bearer <secret>`. Leave it out and there is no cron route. */
+  cronSecret?: string;
+  /** Where the route is mounted. Default "/api/support". */
+  basePath?: string;
+  /** The largest file an upload may carry. Default 25 MB. */
+  maxUploadBytes?: number;
+  /** Serves the download links of `diskStorage`: pass the storage itself. */
+  files?: SupportFiles;
+  /** Where unexpected errors go. Defaults to the console. */
+  log?: Log;
+};
+
+/** What `createSupport` returns, with or without `ai`. */
+export type SupportService = Omit<Support, "ai"> & { ai?: SupportAiMethods };
+
+const JSON_LIMIT = 1_000_000;
+/** Room for the multipart boundaries and fields around an uploaded file. */
+const FORM_OVERHEAD = 64 * 1024;
+const UPLOAD_LIMIT = 25 * 1024 * 1024;
+
+const ERROR_STATUS: Record<SupportError["code"], number> = {
+  invalid: 400,
+  forbidden: 403,
+  not_found: 404,
+  reply_window_closed: 409,
+  too_large: 413,
+};
+
+export function createSupportHandler(options: SupportHandlerOptions): (request: Request) => Promise<Response> {
+  const base = (options.basePath ?? "/api/support").replace(/\/+$/, "");
+  const maxUploadBytes = options.maxUploadBytes ?? UPLOAD_LIMIT;
+  const log: Log = options.log ?? ((level, message, data) => console[level](`[support] ${message}`, data ?? ""));
+  const cronAllowed = options.cronSecret ? bearerCheck(options.cronSecret) : null;
+  const getSupport = (request: Request) => (typeof options.support === "function" ? options.support(request) : options.support);
+
+  /** The body as a method's check expects it: JSON, or the fields of a multipart upload. */
+  async function readInput(request: Request, body: Body): Promise<unknown> {
+    if (body === "none") return undefined;
+    const form = body === "form";
+    const tooLarge = form ? `Files can be up to ${size(maxUploadBytes)}.` : "The request is too large.";
+    const bytes = await readBody(request, form ? maxUploadBytes + FORM_OVERHEAD : JSON_LIMIT);
+    if (!bytes) throw new SupportError("too_large", tooLarge);
+    if (!form) {
+      if (!bytes.byteLength) return {};
+      try {
+        return JSON.parse(new TextDecoder().decode(bytes));
+      } catch {
+        throw new InvalidInput("The request body must be JSON.");
+      }
+    }
+    let fields: FormData;
+    try {
+      fields = await new Response(bytes, { headers: { "content-type": request.headers.get("content-type") ?? "" } }).formData();
+    } catch {
+      throw new InvalidInput("Send the file as multipart/form-data.");
+    }
+    const entries = [...fields];
+    if (entries.some(([, value]) => typeof value !== "string" && value.size > maxUploadBytes)) throw new SupportError("too_large", tooLarge);
+    return Object.fromEntries(entries);
+  }
+
+  async function run<C>(request: Request, method: Method<C>, call: C) {
+    const result = await method.call(await readInput(request, method.body), call);
+    return reply(200, result === undefined ? { ok: true } : result);
+  }
+
+  /** The signed-in agent, or the response that refuses them. */
+  async function signInAgent(request: Request): Promise<AgentCall | Response> {
+    const refused = refuse(request);
+    if (refused) return refused;
+    const support = await getSupport(request);
+    const signedIn = await options.agent(request);
+    if (!signedIn) return problem(401, "unauthorized", "Sign in to use the support inbox.");
+    if (typeof signedIn.id !== "string" || !signedIn.id) throw new Error("agent() must return the signed-in agent's id, or null.");
+    const team = await support.listAgents();
+    const agent = team.find((a) => a.id === signedIn.id);
+    if (!agent) return problem(403, "forbidden", "Only your support team can use the inbox.");
+    return { support, agent, team, portal: Boolean(options.customer) };
+  }
+
+  async function agentRoute(request: Request, path: string[]) {
+    if (path[0] === "ai") {
+      const method = path.length === 2 ? lookup(aiMethods, path[1]) : undefined;
+      if (!method) return notFound();
+      const call = await signInAgent(request);
+      if (call instanceof Response) return call;
+      if (!call.support.ai) return problem(404, "not_found", "AI isn't set up for the support inbox.");
+      return run(request, method, { ...call, ai: call.support.ai });
+    }
+    const method = path.length === 1 ? lookup(agentMethods, path[0]) : undefined;
+    if (!method) return notFound();
+    const call = await signInAgent(request);
+    if (call instanceof Response) return call;
+    return run(request, method, call);
+  }
+
+  async function portalRoute(request: Request, path: string[]) {
+    const method = path.length === 1 ? lookup(portalMethods, path[0]) : undefined;
+    if (!method || !options.customer) return notFound();
+    const refused = refuse(request);
+    if (refused) return refused;
+    const support = await getSupport(request);
+    const signedIn = await options.customer(request);
+    if (!signedIn) return problem(401, "unauthorized", "Sign in to see your requests.");
+    const who = customerFrom(signedIn);
+    return run(request, method, { support, who, onlyUserId: who.seesAll ? null : who.userId });
+  }
+
+  async function webhook(request: Request, segment: string) {
+    if (request.method !== "GET" && request.method !== "POST") return notAllowed("GET, POST");
+    let channelId: string;
+    try {
+      channelId = decodeURIComponent(segment);
+    } catch {
+      return notFound();
+    }
+    // Untouched: channels check their signature against the raw body.
+    return (await getSupport(request)).handleWebhook(channelId, request);
+  }
+
+  async function cron(request: Request, allowed: (header: string | null) => Promise<boolean>) {
+    if (request.method !== "GET" && request.method !== "POST") return notAllowed("GET, POST");
+    if (!(await allowed(request.headers.get("authorization")))) {
+      return problem(401, "unauthorized", "Send the cron secret as Authorization: Bearer <secret>.");
+    }
+    return reply(200, await (await getSupport(request)).runScheduled());
+  }
+
+  async function download(request: Request, url: URL, files: SupportFiles) {
+    if (request.method !== "GET" && request.method !== "HEAD") return notAllowed("GET, HEAD");
+    const file = await files.open(url);
+    if (!file) return problem(404, "not_found", "This link has expired. Open the file again.");
+    return new Response(file.body as unknown as ArrayBuffer, {
+      headers: {
+        "content-type": safeType(file.contentType),
+        "content-disposition": attachment(file.filename),
+        "content-length": String(file.body.byteLength),
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; sandbox",
+        "cache-control": "private, no-store",
+      },
+    });
+  }
+
+  return async function handle(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith(`${base}/`)) return notFound();
+    const [area, ...path] = url.pathname.slice(base.length + 1).split("/");
+    try {
+      if (area === "agent") return await agentRoute(request, path);
+      if (area === "portal") return await portalRoute(request, path);
+      if (area === "webhooks" && path.length === 1) return await webhook(request, path[0] ?? "");
+      if (area === "cron" && !path.length && cronAllowed) return await cron(request, cronAllowed);
+      if (area === "files" && !path.length && options.files) return await download(request, url, options.files);
+      return notFound();
+    } catch (error) {
+      if (error instanceof InvalidInput) return problem(400, "invalid", error.message);
+      if (error instanceof SupportError) return problem(ERROR_STATUS[error.code] ?? 400, error.code, error.message);
+      log("error", "request failed", { path: url.pathname, error: error instanceof Error ? (error.stack ?? error.message) : String(error) });
+      return problem(500, "internal", "Something went wrong. Try again.");
+    }
+  };
+}
+
+// ---------------------------------------------------------------- requests
+
+/** Agent and portal calls: POST only, and only from your own pages. */
+function refuse(request: Request) {
+  if (request.method !== "POST") return notAllowed("POST");
+  if (request.headers.get("x-tendkit") !== "1") return problem(403, "forbidden", "Requests need the header x-tendkit: 1. The Tendkit clients send it.");
+  if (request.headers.get("sec-fetch-site") === "cross-site") return problem(403, "forbidden", "Requests from other sites are refused.");
+  return null;
+}
+
+/** The body, or null when it is larger than `limit` bytes. Reading stops there. */
+async function readBody(request: Request, limit: number) {
+  if (Number(request.headers.get("content-length")) > limit) return null;
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  if (request.body) {
+    const reader = request.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > limit) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+type Customer = { customerId: string; userId: string; email: string; name: string | null; locale: string | null; seesAll: boolean };
+
+function customerFrom(value: SupportCustomer): Customer {
+  // An empty id would switch the customer filter off and list every account's tickets.
+  if (typeof value.customerId !== "string" || !value.customerId || typeof value.userId !== "string" || !value.userId) {
+    throw new Error("customer() must return a customerId and a userId, or null.");
+  }
+  return {
+    customerId: value.customerId,
+    userId: value.userId,
+    email: typeof value.email === "string" ? value.email.trim() : "",
+    name: value.name?.trim() || null,
+    locale: value.locale || null,
+    seesAll: value.seesAll === true,
+  };
+}
+
+function emailOf(who: Customer) {
+  if (!who.email) throw new SupportError("invalid", "Add an email address to your account first.");
+  return who.email;
+}
+
+/** Compares the header with the secret in constant time: both are signed with a random key, and verify compares. */
+function bearerCheck(secret: string) {
+  const encoder = new TextEncoder();
+  const prepare = async () => {
+    const key = await crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+    return { key, expected: await crypto.subtle.sign("HMAC", key, encoder.encode(`Bearer ${secret}`)) };
+  };
+  // Made on the first request: Workers allow no random values at startup.
+  let ready: ReturnType<typeof prepare> | undefined;
+  return async (header: string | null) => {
+    ready ??= prepare();
+    const { key, expected } = await ready;
+    return crypto.subtle.verify("HMAC", key, expected, encoder.encode(header ?? ""));
+  };
+}
+
+// --------------------------------------------------------------- responses
+
+function reply(status: number, body: unknown, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers },
+  });
+}
+
+function problem(status: number, code: string, message: string, headers?: Record<string, string>) {
+  return reply(status, { error: { code, message } }, headers);
+}
+
+const notFound = () => problem(404, "not_found", "Not found.");
+const notAllowed = (allow: string) => problem(405, "method_not_allowed", `Use ${allow.replace(", ", " or ")}.`, { allow });
+
+const size = (bytes: number) => (bytes >= 1024 * 1024 ? `${Math.round(bytes / 1024 / 1024)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+
+const SAFE_TYPE = /^(?:image\/(?:png|jpeg|gif|webp|avif|heic|heif|bmp)|application\/pdf|text\/(?:plain|csv)|audio\/[\w.+-]+|video\/[\w.+-]+)$/;
+
+/** Images, PDF, plain text, CSV, audio and video keep their type; anything else (HTML, SVG, …) is sent as bytes. */
+function safeType(type: string) {
+  const essence = (type.split(";")[0] ?? "").trim().toLowerCase();
+  return SAFE_TYPE.test(essence) ? essence : "application/octet-stream";
+}
+
+/** Always a download, named twice: plain ASCII for old clients, UTF-8 (RFC 5987) for the rest. */
+function attachment(filename: string) {
+  const ascii = filename.replace(/[^\x20-\x7e]|["\\%]/g, "_").trim() || "file";
+  let encoded: string;
+  try {
+    encoded = encodeURIComponent(filename).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  } catch {
+    encoded = encodeURIComponent(ascii);
+  }
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
+// ------------------------------------------------------------ input checks
+
+/** Thrown by the checks below; answered with a 400 and its message. */
+class InvalidInput extends Error {}
+
+/** Checks one value of the request and returns it typed. `path` names it in the message. */
+type Check<T> = (value: unknown, path: string) => T;
+
+const label = (path: string) => (path ? `"${path}"` : "The request body");
+
+function present(value: unknown, path: string) {
+  if (value === undefined) throw new InvalidInput(`Missing ${label(path)}.`);
+}
+
+function text(max: number): Check<string> {
+  return (value, path) => {
+    present(value, path);
+    if (typeof value !== "string") throw new InvalidInput(`${label(path)} must be a string.`);
+    if (value.length > max) throw new InvalidInput(`${label(path)} must be ${max.toLocaleString("en-US")} characters or fewer.`);
+    return value;
+  };
+}
+
+/** A string with something in it, such as the id of a customer in your product. */
+function filled(max: number): Check<string> {
+  return (value, path) => {
+    const result = text(max)(value, path);
+    if (!result.trim()) throw new InvalidInput(`${label(path)} can't be empty.`);
+    return result;
+  };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The ids Tendkit creates. A malformed one is refused here, before a database can choke on it. */
+function uuid(value: unknown, path: string) {
+  present(value, path);
+  if (typeof value !== "string" || !UUID.test(value)) throw new InvalidInput(`${label(path)} must be a UUID.`);
+  return value.toLowerCase();
+}
+
+function bool(value: unknown, path: string) {
+  present(value, path);
+  if (typeof value !== "boolean") throw new InvalidInput(`${label(path)} must be true or false.`);
+  return value;
+}
+
+function int(min: number, max: number): Check<number> {
+  return (value, path) => {
+    present(value, path);
+    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+      throw new InvalidInput(`${label(path)} must be a whole number from ${min} to ${max}.`);
+    }
+    return value;
+  };
+}
+
+function num(min: number, max: number): Check<number> {
+  return (value, path) => {
+    present(value, path);
+    if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+      throw new InvalidInput(`${label(path)} must be a number from ${min} to ${max}.`);
+    }
+    return value;
+  };
+}
+
+function oneOf<T extends string>(...values: T[]): Check<T> {
+  return (value, path) => {
+    present(value, path);
+    if (!values.includes(value as T)) {
+      const quoted = values.map((v) => `"${v}"`);
+      throw new InvalidInput(`${label(path)} must be ${quoted.length > 2 ? `one of ${quoted.join(", ")}` : quoted.join(" or ")}.`);
+    }
+    return value as T;
+  };
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+
+/** A date as JSON carries one: an ISO 8601 string. */
+function date(value: unknown, path: string) {
+  present(value, path);
+  const parsed = typeof value === "string" && ISO_DATE.test(value) ? new Date(value) : null;
+  if (!parsed || !Number.isFinite(parsed.getTime())) throw new InvalidInput(`${label(path)} must be an ISO 8601 date, such as 2026-11-03T09:00:00Z.`);
+  return parsed;
+}
+
+/** A file from a multipart upload. */
+function file(value: unknown, path: string) {
+  present(value, path);
+  if (typeof value !== "object" || value === null || typeof (value as Blob).arrayBuffer !== "function") {
+    throw new InvalidInput(`${label(path)} must be a file.`);
+  }
+  return value as Blob & { name?: string };
+}
+
+function list<T>(item: Check<T>, max: number): Check<T[]> {
+  return (value, path) => {
+    present(value, path);
+    if (!Array.isArray(value)) throw new InvalidInput(`${label(path)} must be an array.`);
+    if (value.length > max) throw new InvalidInput(`${label(path)} can have at most ${max} items.`);
+    return value.map((entry, i) => item(entry, `${path}[${i}]`));
+  };
+}
+
+function optional<T>(check: Check<T>): Check<T | undefined> {
+  return (value, path) => (value === undefined ? undefined : check(value, path));
+}
+
+function nullable<T>(check: Check<T>): Check<T | null> {
+  return (value, path) => (value === null ? null : check(value, path));
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Any JSON object, passed on as it is: an action's input, which the action checks against its own schema. */
+function record(value: unknown, path: string) {
+  present(value, path);
+  if (!isRecord(value)) throw new InvalidInput(`${label(path)} must be an object.`);
+  return value;
+}
+
+/** Takes the fields of `fields` and nothing else: anything more in the request is dropped. */
+function shape<S extends Record<string, Check<unknown>>>(fields: S): Check<{ [K in keyof S]: ReturnType<S[K]> }> {
+  return (value, path) => {
+    const source = record(value, path);
+    const result: Record<string, unknown> = {};
+    for (const [key, check] of Object.entries(fields)) {
+      result[key] = check(Object.hasOwn(source, key) ? source[key] : undefined, path ? `${path}.${key}` : key);
+    }
+    return result as { [K in keyof S]: ReturnType<S[K]> };
+  };
+}
+
+// ----------------------------------------------------------------- methods
+
+type Body = "none" | "json" | "form";
+type Method<C> = { body: Body; call(input: unknown, c: C): Promise<unknown> };
+
+type AgentCall = { support: SupportService; agent: Agent; team: Agent[]; /** The portal is mounted. */ portal: boolean };
+type AiCall = AgentCall & { ai: SupportAiMethods };
+type PortalCall = { support: SupportService; who: Customer; /** Null when they see every request of their account. */ onlyUserId: string | null };
+
+/** A method whose input `check` reads before `run` sees it. */
+function method<C, I>(check: Check<I>, run: (input: I, c: C) => unknown, body: Body = "json"): Method<C> {
+  return { body, call: async (input, c) => run(check(input, ""), c) };
+}
+
+/** A method without input: the body isn't read. */
+function plain<C>(run: (c: C) => unknown): Method<C> {
+  return { body: "none", call: async (_, c) => run(c) };
+}
+
+function lookup<C>(table: Record<string, Method<C>>, name: string | undefined) {
+  return name !== undefined && Object.hasOwn(table, name) ? table[name] : undefined;
+}
+
+const address = shape({ address: text(320), name: optional(nullable(text(200))) });
+const attachmentIds = optional(list(uuid, 20));
+const recipient = (value: unknown, path: string) =>
+  isRecord(value) && Object.hasOwn(value, "contactId") ? shape({ contactId: uuid })(value, path) : shape({ address: text(320), name: optional(nullable(text(200))) })(value, path);
+const instruction = (value: unknown, path: string) =>
+  isRecord(value) ? shape({ custom: text(2000) })(value, path) : oneOf("shorter", "friendlier", "formal", "translate")(value, path);
+const articleFrom = (value: unknown, path: string) =>
+  isRecord(value) && Object.hasOwn(value, "gapId") ? shape({ gapId: uuid })(value, path) : shape({ ticketIds: list(uuid, 6) })(value, path);
+
+const fileInfo = ({ id, filename, contentType, size }: { id: string; filename: string; contentType: string; size: number }) => ({ id, filename, contentType, size });
+const nameOf = (upload: { name?: string }) => (typeof upload.name === "string" && upload.name.trim() ? upload.name.slice(-255) : "file");
+const bytesOf = async (upload: Blob) => new Uint8Array(await upload.arrayBuffer());
+
+/** The inbox: `SupportClient`. */
+const agentMethods: Record<string, Method<AgentCall>> = {
+  session: plain((c) => ({ id: c.agent.id, ai: Boolean(c.support.ai) })),
+  listTickets: method(
+    shape({
+      status: optional(oneOf("open", "waiting", "solved", "spam")),
+      assignee: optional(nullable(text(200))),
+      search: optional(text(200)),
+      topic: optional(text(100)),
+      channel: optional(text(100)),
+      customerId: optional(text(200)),
+      createdFrom: optional(date),
+      createdTo: optional(date),
+      sort: optional(oneOf("priority")),
+      page: int(1, 100_000),
+      pageSize: int(1, 100),
+    }),
+    (query, c) =>
+      c.support.listTickets(
+        {
+          status: query.status,
+          assigneeId: query.assignee === "me" ? c.agent.id : query.assignee,
+          search: query.search,
+          topic: query.topic,
+          channelId: query.channel,
+          customerId: query.customerId,
+          createdFrom: query.createdFrom,
+          createdTo: query.createdTo,
+          sort: query.status === "open" ? (query.sort ?? "waiting") : query.status === "solved" ? "solved" : "recent",
+          limit: query.pageSize,
+          offset: (query.page - 1) * query.pageSize,
+        },
+        c.agent.id
+      )
+  ),
+  counts: plain((c) => c.support.counts(c.agent.id)),
+  getTicket: method(shape({ id: uuid }), ({ id }, c) => c.support.getTicket(id, c.agent.id)),
+  reply: method(
+    shape({
+      ticketId: uuid,
+      text: text(20_000),
+      attachmentIds,
+      status: optional(oneOf("open", "waiting", "solved")),
+      cc: optional(list(address, 20)),
+      suggestionId: optional(nullable(uuid)),
+    }),
+    async (input, c) => {
+      const { message } = await c.support.reply({
+        ticketId: input.ticketId,
+        agentId: c.agent.id,
+        text: input.text,
+        attachmentIds: input.attachmentIds,
+        status: input.status,
+        cc: input.cc,
+        suggestionId: input.suggestionId,
+      });
+      return { id: message.id, deliveryStatus: message.deliveryStatus };
+    }
+  ),
+  addNote: method(shape({ ticketId: uuid, text: text(20_000), attachmentIds }), async (input, c) => {
+    const note = await c.support.addNote({ ticketId: input.ticketId, agentId: c.agent.id, text: input.text, attachmentIds: input.attachmentIds });
+    return { id: note.id };
+  }),
+  assign: method(shape({ ticketId: uuid, assigneeId: nullable(text(200)) }), async (input, c) => {
+    if (input.assigneeId !== null && !c.team.some((a) => a.id === input.assigneeId)) {
+      throw new SupportError("invalid", "Choose someone on the support team.");
+    }
+    await c.support.assign({ ticketId: input.ticketId, assigneeId: input.assigneeId, actorId: c.agent.id });
+  }),
+  setStatus: method(shape({ ticketId: uuid, status: oneOf("open", "waiting", "solved", "spam") }), async (input, c) => {
+    await c.support.setStatus({ ticketId: input.ticketId, status: input.status, actorId: c.agent.id });
+  }),
+  linkCustomer: method(shape({ ticketId: uuid, customerId: nullable(filled(200)) }), async (input, c) => {
+    await c.support.linkCustomer({ ticketId: input.ticketId, customerId: input.customerId, actorId: c.agent.id });
+  }),
+  changeContact: method(shape({ ticketId: uuid, address: text(320) }), async (input, c) => {
+    await c.support.changeContact({ ticketId: input.ticketId, address: input.address, actorId: c.agent.id });
+  }),
+  retry: method(shape({ messageId: uuid }), async (input, c) => {
+    const message = await c.support.retry({ messageId: input.messageId, agentId: c.agent.id });
+    return { id: message.id, deliveryStatus: message.deliveryStatus };
+  }),
+  upload: method(
+    shape({ ticketId: uuid, file }),
+    async (input, c) =>
+      fileInfo(
+        await c.support.uploadAttachment({
+          ticketId: input.ticketId,
+          filename: nameOf(input.file),
+          contentType: input.file.type,
+          bytes: await bytesOf(input.file),
+          uploadedBy: c.agent.id,
+        })
+      ),
+    "form"
+  ),
+  uploadForNewTicket: method(
+    shape({ file }),
+    async (input, c) =>
+      fileInfo(
+        await c.support.uploadAttachment({
+          ticketId: null,
+          filename: nameOf(input.file),
+          contentType: input.file.type,
+          bytes: await bytesOf(input.file),
+          uploadedBy: c.agent.id,
+        })
+      ),
+    "form"
+  ),
+  attachmentUrl: method(shape({ id: uuid }), async ({ id }, c) => ({ url: await c.support.attachmentUrl(id, {}) })),
+  listAgents: plain((c) => c.team.map(({ id, name }) => ({ id, name }))),
+  searchCustomers: method(shape({ query: text(100) }), async ({ query }, c) =>
+    query.trim() ? (await c.support.searchCustomers(query.trim())).map(({ id, name }) => ({ id, name })) : []
+  ),
+  startTicket: method(
+    shape({
+      channelId: optional(text(100)),
+      to: recipient,
+      customerId: optional(nullable(filled(200))),
+      cc: optional(list(address, 20)),
+      subject: optional(text(200)),
+      text: text(20_000),
+      attachmentIds,
+    }),
+    async (input, c) => {
+      const { ticket } = await c.support.startTicket({
+        channelId: input.channelId,
+        to: input.to,
+        customerId: input.customerId,
+        cc: input.cc,
+        subject: input.subject,
+        text: input.text,
+        attachmentIds: input.attachmentIds,
+        agentId: c.agent.id,
+      });
+      return { ticketId: ticket.id };
+    }
+  ),
+  listChannels: plain((c) =>
+    c.support.listChannels().map((ch) => ({
+      id: ch.id,
+      kind: ch.kind,
+      address: ch.address,
+      startBlockedReason: ch.startBlockedReason,
+      default: ch.default,
+      capabilities: { subject: ch.capabilities.subject, attachments: ch.capabilities.attachments, maxTextLength: ch.capabilities.maxTextLength },
+    }))
+  ),
+  listContacts: method(shape({ customerId: optional(text(200)), search: optional(text(200)) }), (input, c) =>
+    c.support.listContacts({ customerId: input.customerId, search: input.search })
+  ),
+  stats: method(shape({ from: date, to: date, responseTargetMinutes: optional(nullable(num(0, 100_000))) }), (input, c) =>
+    c.support.stats({ from: input.from, to: input.to, responseTargetMinutes: input.responseTargetMinutes })
+  ),
+};
+
+/** AI: `SupportAiClient`. */
+const aiMethods: Record<string, Method<AiCall>> = {
+  getSettings: plain(async (c) => {
+    const settings = await c.ai.getSettings();
+    return {
+      guidance: settings.guidance,
+      topics: settings.topics,
+      draftOnArrival: settings.draftOnArrival,
+      sources: await c.ai.listKnowledgeSources(),
+      actions: await c.ai.listActions(),
+      // The switch for the portal's Ask box shows only where there is a portal.
+      ...(c.portal ? { selfServe: settings.selfServe } : {}),
+    };
+  }),
+  updateSettings: method(
+    shape({ guidance: optional(text(50_000)), topics: optional(list(text(200), 100)), draftOnArrival: optional(bool), selfServe: optional(bool) }),
+    (input, c) => c.ai.updateSettings({ guidance: input.guidance, topics: input.topics, draftOnArrival: input.draftOnArrival, selfServe: input.selfServe })
+  ),
+  syncKnowledge: plain((c) => c.ai.syncKnowledge()),
+  refine: method(shape({ ticketId: uuid, text: text(20_000), instruction, language: optional(text(35)) }), (input, c) =>
+    c.ai.refine({ ticketId: input.ticketId, text: input.text, instruction: input.instruction, language: input.language })
+  ),
+  writeUp: method(shape({ ticketId: uuid, notes: text(20_000) }), (input, c) => c.ai.writeUp({ ticketId: input.ticketId, notes: input.notes })),
+  translate: method(shape({ messageId: uuid, to: optional(text(35)) }), (input, c) => c.ai.translate({ messageId: input.messageId, to: input.to })),
+  transcribe: method(
+    shape({ audio: file, language: optional(text(35)) }),
+    async (input, c) => ({ text: (await c.ai.transcribe({ audio: input.audio, language: input.language })).text }),
+    "form"
+  ),
+  draft: method(shape({ ticketId: uuid }), (input, c) => c.ai.draft({ ticketId: input.ticketId })),
+  discardSuggestion: method(shape({ id: uuid }), async (input, c) => {
+    await c.ai.discardSuggestion(input.id);
+  }),
+  answerQuestions: method(
+    shape({ ticketId: uuid, suggestionId: uuid, answers: list(shape({ question: text(300), answer: text(20_000), remember: bool }), 4) }),
+    (input, c) =>
+      c.ai.answerQuestions({
+        ticketId: input.ticketId,
+        suggestionId: input.suggestionId,
+        answers: input.answers.map((a) => ({ question: a.question, answer: a.answer, remember: a.remember })),
+        actorId: c.agent.id,
+      })
+  ),
+  setInsight: method(shape({ ticketId: uuid, topic: optional(text(100)), urgency: optional(oneOf("urgent", "high", "normal", "low")) }), (input, c) =>
+    c.ai.setInsight({ ticketId: input.ticketId, actorId: c.agent.id, topic: input.topic, urgency: input.urgency })
+  ),
+  listApprovedAnswers: plain(async (c) => (await c.ai.listApprovedAnswers()).map(({ id, title, text, language }) => ({ id, title, text, language }))),
+  saveApprovedAnswer: method(
+    shape({
+      id: optional(uuid),
+      title: text(300),
+      text: text(20_000),
+      language: optional(nullable(text(35))),
+      ticketId: optional(nullable(uuid)),
+      gapId: optional(nullable(uuid)),
+    }),
+    async (input, c) => {
+      const saved = await c.ai.saveApprovedAnswer({
+        id: input.id,
+        title: input.title,
+        text: input.text,
+        language: input.language,
+        ticketId: input.ticketId,
+        gapId: input.gapId,
+        actorId: c.agent.id,
+      });
+      return { id: saved.id, title: saved.title, text: saved.text, language: saved.language };
+    }
+  ),
+  deleteApprovedAnswer: method(shape({ id: uuid }), async (input, c) => {
+    await c.ai.deleteApprovedAnswer(input.id);
+  }),
+  generaliseAnswer: method(shape({ ticketId: uuid, text: text(20_000) }), (input, c) => c.ai.generaliseAnswer({ ticketId: input.ticketId, text: input.text })),
+  listGuidanceSuggestions: plain((c) => c.ai.listGuidanceSuggestions()),
+  decideGuidanceSuggestion: method(shape({ id: uuid, accept: bool, rule: optional(text(2000)) }), async (input, c) => {
+    await c.ai.decideGuidanceSuggestion({ id: input.id, accept: input.accept, rule: input.rule, actorId: c.agent.id });
+  }),
+  listGaps: plain(async (c) =>
+    (await c.ai.listGaps()).map(({ id, theme, count, lastSeenAt, tickets }) => ({ id, theme, count, lastSeenAt, tickets }))
+  ),
+  dismissGap: method(shape({ id: uuid }), async (input, c) => {
+    await c.ai.dismissGap({ id: input.id, actorId: c.agent.id });
+  }),
+  draftArticle: method(articleFrom, (input, c) => c.ai.draftArticle("gapId" in input ? { gapId: input.gapId } : { ticketIds: input.ticketIds })),
+  listActions: method(shape({ ticketId: uuid }), (input, c) => c.ai.ticketActions({ ticketId: input.ticketId })),
+  runAction: method(
+    shape({ ticketId: uuid, action: filled(63), input: record, suggestionId: optional(nullable(uuid)), text: optional(text(20_000)) }),
+    async (input, c) => {
+      const { run, text: rewritten } = await c.ai.runAction({
+        ticketId: input.ticketId,
+        action: input.action,
+        input: input.input,
+        actorId: c.agent.id,
+        suggestionId: input.suggestionId,
+        text: input.text,
+      });
+      return { run: { id: run.id, status: run.status, summary: run.summary, data: run.data ?? null }, text: rewritten };
+    }
+  ),
+  declineAction: method(shape({ ticketId: uuid, suggestionId: uuid, action: filled(63), text: optional(text(20_000)) }), async (input, c) => {
+    const result = await c.ai.declineAction({
+      ticketId: input.ticketId,
+      suggestionId: input.suggestionId,
+      action: input.action,
+      actorId: c.agent.id,
+      text: input.text,
+    });
+    return { text: result.text };
+  }),
+  setActionEnabled: method(shape({ name: filled(63), enabled: bool }), (input, c) => c.ai.setActionEnabled({ name: input.name, enabled: input.enabled })),
+  getAutopilot: plain((c) => c.ai.getAutopilot()),
+  setAutopilotTopic: method(shape({ topic: filled(100), on: bool, mode: optional(oneOf("hold", "immediate")) }), (input, c) =>
+    c.ai.setAutopilotTopic({ topic: input.topic, on: input.on, mode: input.mode, actorId: c.agent.id })
+  ),
+  setAutopilot: method(
+    shape({ stopped: optional(bool), minDrafts: optional(nullable(int(1, 10_000))), minRate: optional(nullable(num(0, 1))) }),
+    (input, c) => c.ai.setAutopilot({ stopped: input.stopped, minDrafts: input.minDrafts, minRate: input.minRate, actorId: c.agent.id })
+  ),
+  autopilotExamples: method(shape({ topic: filled(100), only: optional(oneOf("changed")) }), (input, c) =>
+    c.ai.autopilotExamples({ topic: input.topic, only: input.only })
+  ),
+  holdAutopilotReply: method(shape({ suggestionId: uuid }), async (input, c) => {
+    await c.ai.holdAutopilotReply({ suggestionId: input.suggestionId, actorId: c.agent.id });
+  }),
+  flagAutopilotReply: method(shape({ suggestionId: uuid, note: optional(text(2000)) }), async (input, c) => {
+    await c.ai.flagAutopilotReply({ suggestionId: input.suggestionId, actorId: c.agent.id, note: input.note });
+  }),
+  insights: method(shape({ from: date, to: date }), (input, c) => c.ai.insights({ from: input.from, to: input.to })),
+  listSpikes: plain((c) => c.ai.listSpikes()),
+  acknowledgeSpike: method(shape({ id: uuid }), async (input, c) => {
+    await c.ai.acknowledgeSpike({ id: input.id, actorId: c.agent.id });
+  }),
+  draftOpening: method(
+    shape({ intent: text(2000), customerId: optional(nullable(filled(200))), contactId: optional(nullable(uuid)), channelId: optional(text(100)) }),
+    (input, c) => c.ai.draftOpening({ intent: input.intent, customerId: input.customerId, contactId: input.contactId, channelId: input.channelId })
+  ),
+  listOutreach: method(shape({ sent: optional(bool) }), (input, c) => c.ai.listOutreach({ sent: input.sent })),
+  sendOutreach: method(shape({ id: uuid, subject: optional(text(200)), text: optional(text(20_000)) }), async (input, c) => {
+    const sent = await c.ai.sendOutreach({ id: input.id, actorId: c.agent.id, subject: input.subject, text: input.text });
+    return { ticketId: sent.ticketId };
+  }),
+  dismissOutreach: method(shape({ id: uuid }), async (input, c) => {
+    await c.ai.dismissOutreach({ id: input.id, actorId: c.agent.id });
+  }),
+  holdOutreach: method(shape({ id: uuid }), async (input, c) => {
+    await c.ai.holdOutreach({ id: input.id, actorId: c.agent.id });
+  }),
+  flagOutreach: method(shape({ id: uuid, note: optional(text(2000)) }), async (input, c) => {
+    await c.ai.flagOutreach({ id: input.id, actorId: c.agent.id, note: input.note });
+  }),
+  getOutreachKinds: plain((c) => c.ai.getOutreachKinds()),
+  setOutreachKind: method(shape({ kind: filled(60), on: bool }), (input, c) => c.ai.setOutreachKind({ kind: input.kind, on: input.on, actorId: c.agent.id })),
+  previewBroadcast: method(shape({ spikeId: uuid }), (input, c) => c.ai.previewBroadcast({ spikeId: input.spikeId })),
+  draftBroadcast: method(shape({ spikeId: uuid, intent: text(2000) }), async (input, c) => {
+    const draft = await c.ai.draftBroadcast({ spikeId: input.spikeId, intent: input.intent });
+    return { subject: draft.subject, text: draft.text };
+  }),
+  sendBroadcast: method(shape({ spikeId: uuid, subject: text(200), text: text(20_000) }), (input, c) =>
+    c.ai.sendBroadcast({ spikeId: input.spikeId, subject: input.subject, text: input.text, actorId: c.agent.id })
+  ),
+};
+
+/** The portal: `SupportPortalClient`. Always the signed-in customer's own requests. */
+const portalMethods: Record<string, Method<PortalCall>> = {
+  list: plain((c) => c.support.portal.list({ customerId: c.who.customerId, userId: c.onlyUserId, readerId: c.who.userId })),
+  get: method(shape({ id: uuid }), (input, c) =>
+    c.support.portal.get({ ticketId: input.id, customerId: c.who.customerId, userId: c.onlyUserId, readerId: c.who.userId })
+  ),
+  create: method(shape({ subject: text(200), text: text(10_000) }), async (input, c) => {
+    const created = await c.support.portal.create({
+      customerId: c.who.customerId,
+      userId: c.who.userId,
+      email: emailOf(c.who),
+      name: c.who.name,
+      locale: c.who.locale,
+      subject: input.subject,
+      text: input.text,
+    });
+    return { id: created.id };
+  }),
+  reply: method(shape({ ticketId: uuid, text: text(10_000) }), async (input, c) => {
+    const message = await c.support.portal.reply({
+      ticketId: input.ticketId,
+      customerId: c.who.customerId,
+      userId: c.who.userId,
+      email: emailOf(c.who),
+      name: c.who.name,
+      onlyOwn: c.onlyUserId !== null,
+      text: input.text,
+    });
+    return { id: message.id };
+  }),
+  attachmentUrl: method(shape({ id: uuid }), async (input, c) => ({
+    url: await c.support.attachmentUrl(input.id, { customerId: c.who.customerId, userId: c.onlyUserId }),
+  })),
+  ask: method(shape({ question: text(2000), sessionId: optional(nullable(uuid)) }), async (input, c) => {
+    const result = await c.support.portal.ask({
+      customerId: c.who.customerId,
+      userId: c.who.userId,
+      question: input.question,
+      sessionId: input.sessionId,
+      language: c.who.locale,
+    });
+    if (result.kind !== "answer") return result;
+    return {
+      sessionId: result.sessionId,
+      kind: result.kind,
+      text: result.text,
+      // Help articles keep their links. Anything else (the account's facts, approved answers) only says what it was.
+      sources: result.sources.map((source) => (source.type === "knowledge" ? source : { type: source.type, id: source.id, title: source.title })),
+    };
+  }),
+  rateAnswer: method(shape({ sessionId: uuid, helpful: bool }), async (input, c) => {
+    await c.support.portal.rateAnswer({ customerId: c.who.customerId, userId: c.who.userId, sessionId: input.sessionId, helpful: input.helpful });
+  }),
+  escalate: method(shape({ sessionId: uuid, text: optional(text(10_000)) }), async (input, c) => {
+    const created = await c.support.portal.escalate({
+      customerId: c.who.customerId,
+      userId: c.who.userId,
+      email: emailOf(c.who),
+      name: c.who.name,
+      locale: c.who.locale,
+      sessionId: input.sessionId,
+      text: input.text?.trim() ? input.text : undefined,
+    });
+    return { id: created.id };
+  }),
+};
+
+/** The `support.ai` methods this route calls, as `supportAi()` defines them. */
+type SupportAiMethods = {
+  getSettings(): Promise<{ guidance: string; topics: string[]; draftOnArrival: boolean; selfServe: boolean }>;
+  updateSettings(patch: { guidance?: string; topics?: string[]; draftOnArrival?: boolean; selfServe?: boolean }): Promise<unknown>;
+  listKnowledgeSources(): Promise<unknown>;
+  syncKnowledge(): Promise<unknown>;
+  listActions(): Promise<unknown>;
+  refine(input: { ticketId: string; text: string; instruction: "shorter" | "friendlier" | "formal" | "translate" | { custom: string }; language?: string }): Promise<unknown>;
+  writeUp(input: { ticketId: string; notes: string }): Promise<unknown>;
+  translate(input: { messageId: string; to?: string }): Promise<unknown>;
+  transcribe(input: { audio: Blob; language?: string }): Promise<{ text: string }>;
+  draft(input: { ticketId: string }): Promise<unknown>;
+  discardSuggestion(id: string): Promise<unknown>;
+  answerQuestions(input: { ticketId: string; suggestionId: string; answers: { question: string; answer: string; remember: boolean }[]; actorId: string }): Promise<unknown>;
+  setInsight(input: { ticketId: string; actorId: string; topic?: string; urgency?: Urgency }): Promise<unknown>;
+  listApprovedAnswers(): Promise<{ id: string; title: string; text: string; language: string | null }[]>;
+  saveApprovedAnswer(input: {
+    id?: string;
+    title: string;
+    text: string;
+    language?: string | null;
+    ticketId?: string | null;
+    gapId?: string | null;
+    actorId: string;
+  }): Promise<{ id: string; title: string; text: string; language: string | null }>;
+  deleteApprovedAnswer(id: string): Promise<unknown>;
+  generaliseAnswer(input: { ticketId: string; text: string }): Promise<unknown>;
+  listGuidanceSuggestions(): Promise<unknown>;
+  decideGuidanceSuggestion(input: { id: string; accept: boolean; rule?: string; actorId: string }): Promise<unknown>;
+  listGaps(): Promise<{ id: string; theme: string; count: number; lastSeenAt: Date | null; tickets: unknown[] }[]>;
+  dismissGap(input: { id: string; actorId: string }): Promise<unknown>;
+  draftArticle(input: { gapId: string } | { ticketIds: string[] }): Promise<unknown>;
+  ticketActions(input: { ticketId: string }): Promise<unknown>;
+  runAction(input: {
+    ticketId: string;
+    action: string;
+    input: unknown;
+    actorId: string;
+    suggestionId?: string | null;
+    text?: string;
+  }): Promise<{ run: { id: string; status: string; summary: string | null; data?: unknown }; text: string | null }>;
+  declineAction(input: { ticketId: string; suggestionId: string; action: string; actorId: string; text?: string }): Promise<{ text: string | null }>;
+  setActionEnabled(input: { name: string; enabled: boolean }): Promise<unknown>;
+  getAutopilot(): Promise<unknown>;
+  setAutopilotTopic(input: { topic: string; on: boolean; mode?: "hold" | "immediate"; actorId: string }): Promise<unknown>;
+  setAutopilot(input: { stopped?: boolean; minDrafts?: number | null; minRate?: number | null; actorId: string }): Promise<unknown>;
+  autopilotExamples(input: { topic: string; only?: "changed" }): Promise<unknown>;
+  holdAutopilotReply(input: { suggestionId: string; actorId: string }): Promise<unknown>;
+  flagAutopilotReply(input: { suggestionId: string; actorId: string; note?: string }): Promise<unknown>;
+  insights(input: { from: Date; to: Date }): Promise<unknown>;
+  listSpikes(): Promise<unknown>;
+  acknowledgeSpike(input: { id: string; actorId: string }): Promise<unknown>;
+  draftOpening(input: { intent: string; customerId?: string | null; contactId?: string | null; channelId?: string }): Promise<unknown>;
+  listOutreach(input: { sent?: boolean }): Promise<unknown>;
+  sendOutreach(input: { id: string; actorId: string; subject?: string; text?: string }): Promise<{ ticketId: string }>;
+  dismissOutreach(input: { id: string; actorId: string }): Promise<unknown>;
+  holdOutreach(input: { id: string; actorId: string }): Promise<unknown>;
+  flagOutreach(input: { id: string; actorId: string; note?: string }): Promise<unknown>;
+  getOutreachKinds(): Promise<unknown>;
+  setOutreachKind(input: { kind: string; on: boolean; actorId: string }): Promise<unknown>;
+  previewBroadcast(input: { spikeId: string }): Promise<unknown>;
+  draftBroadcast(input: { spikeId: string; intent: string }): Promise<{ subject: string; text: string }>;
+  sendBroadcast(input: { spikeId: string; subject: string; text: string; actorId: string }): Promise<unknown>;
+};

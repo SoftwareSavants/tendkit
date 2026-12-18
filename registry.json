@@ -324,6 +324,38 @@
       ]
     },
     {
+      "name": "support-handler",
+      "type": "registry:item",
+      "title": "API route",
+      "description": "One route for the screens, the portal, webhooks and cron: createSupportHandler, with sign-in, CSRF and input checks. Fetch and WebCrypto only.",
+      "registryDependencies": [
+        "https://tendkit.softwaresavants.dev/r/support.json"
+      ],
+      "files": [
+        {
+          "path": "registry/support/handler.ts",
+          "type": "registry:file",
+          "target": "~/lib/support/handler.ts"
+        }
+      ]
+    },
+    {
+      "name": "storage-disk",
+      "type": "registry:item",
+      "title": "Disk storage",
+      "description": "Attachments in a folder on your server, downloaded through the API route with signed links that expire. Node only.",
+      "registryDependencies": [
+        "https://tendkit.softwaresavants.dev/r/support-handler.json"
+      ],
+      "files": [
+        {
+          "path": "registry/support/storage/disk.ts",
+          "type": "registry:file",
+          "target": "~/lib/support/storage/disk.ts"
+        }
+      ]
+    },
+    {
       "name": "channel-utils",
       "type": "registry:item",
       "title": "Channel helpers",
@@ -514,6 +546,11 @@
           "path": "registry/support-ui/client.ts",
           "type": "registry:file",
           "target": "~/components/support/client.ts"
+        },
+        {
+          "path": "registry/support-ui/fetch-client.ts",
+          "type": "registry:file",
+          "target": "~/components/support/fetch-client.ts"
         },
         {
           "path": "registry/support-ui/provider.tsx",
