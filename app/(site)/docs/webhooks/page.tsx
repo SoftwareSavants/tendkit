@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Code } from "@/site/code";
 import { Callout, DocsShell, H2, Props } from "@/site/docs/shell";
 
@@ -19,6 +20,10 @@ export default function Webhooks() {
         { id: "other-runtimes", title: "Other runtimes" },
       ]}
     >
+      <Callout title="With the API route, both are done">
+        The <Link href="/docs/api">API route</Link> serves webhooks at <code>/api/support/webhooks/&lt;channel id&gt;</code>{" "}
+        and the scheduled job at <code>/api/support/cron</code>. The routes below are for apps without it.
+      </Callout>
       <H2 id="the-route">The webhook route</H2>
       <p>
         One route serves every channel: the last path segment is the channel <code>id</code>. Point each provider&apos;s

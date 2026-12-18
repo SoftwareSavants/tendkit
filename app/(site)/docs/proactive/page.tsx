@@ -600,7 +600,9 @@ export default function Proactive() {
       <p>
         The portal&apos;s Ask box answers a signed-in customer&apos;s question at once, with the sources it used.
         Wire three methods on your server. Each takes <code>customerId</code> and <code>userId</code> from your
-        session: they decide whose account is read.
+        session: they decide whose account is read. The <Link href="/docs/api">API route</Link> and{" "}
+        <code>createSupportPortalClient</code> have all three, with the customer from your <code>customer</code>{" "}
+        function.
       </p>
       <Code title="Your portal API" lang="ts" code={ASK_API} />
       <Code title="app/support/client.ts" lang="ts" code={ASK_CLIENT} />
@@ -712,8 +714,10 @@ export default function Proactive() {
 
       <H2 id="screens">Screens and client methods</H2>
       <p>
-        Every method is optional, and each screen appears when your client has the methods it needs. Pass the signed-in
-        agent&apos;s id as <code>agentId</code> or <code>actorId</code> on your server.
+        With the <Link href="/docs/api">API route</Link>, <code>createSupportClient({"{ ai: true }"})</code> and{" "}
+        <code>createSupportPortalClient()</code> have every method below. On your own API, every method is optional,
+        and each screen appears when your client has the methods it needs. Pass the signed-in agent&apos;s id as{" "}
+        <code>agentId</code> or <code>actorId</code> on your server.
       </p>
       <Props
         rows={[

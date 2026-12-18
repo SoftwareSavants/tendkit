@@ -12,6 +12,7 @@ const ITEMS = [
   ["support", "The engine: tickets, threading, automatic-mail detection, notifications and the service your API calls."],
   ["support-postgres", "Drizzle schema, migration and store for Postgres."],
   ["support-d1", "The same for SQLite and Cloudflare D1, without transactions."],
+  ["support-handler", "One API route for the screens, the customer portal, webhooks and scheduled work, behind your sign-in."],
   ["support-ai-*", "Optional AI: triage, summaries and suggested replies, with any AI SDK model."],
   ["support-ui", "The inbox, ticket, composer, customer linking and customer portal screens."],
   ["channel-*", "One adapter per provider: Resend, Microsoft 365, Gmail, SMTP/IMAP, Twilio, WhatsApp, Telegram and a signed API."],
@@ -68,7 +69,8 @@ export default function Introduction() {
           belongs to, and who your agents are.
         </li>
         <li>
-          <strong>The screens</strong> talk to the service through your own API, behind your own auth. They take a{" "}
+          <strong>The screens</strong> talk to the service through one <Link href="/docs/api">API route</Link>, behind
+          your own sign-in. They take a{" "}
           <code>customerPanel</code> so every ticket shows your data next to the conversation.
         </li>
       </ul>

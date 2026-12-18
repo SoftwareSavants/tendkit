@@ -141,7 +141,10 @@ export default function Service() {
       </p>
 
       <H2 id="methods">Methods</H2>
-      <p>What the service returns. Expose the agent methods and the portal through your own API, behind your own auth.</p>
+      <p>
+        What the service returns. The <Link href="/docs/api">API route</Link> serves the agent methods and the portal
+        behind your sign-in; on your own API, call them with the signed-in agent or customer from your session.
+      </p>
       <Props
         rows={[
           { name: "handleWebhook", type: "(channelId, request) => Response", description: <>For your webhook route. See <Link href="/docs/webhooks">Webhooks</Link>.</> },
@@ -167,7 +170,8 @@ export default function Service() {
       <p>
         Methods throw <code>SupportError</code> with a <code>code</code> of <code>not_found</code>, <code>forbidden</code>,{" "}
         <code>invalid</code>, <code>reply_window_closed</code> or <code>too_large</code>, and a message written for the
-        person using the screen. Map it to your API&apos;s error type and show the message as is.
+        person using the screen. The <Link href="/docs/api#errors">API route</Link> answers each code with its own
+        status; on your own API, map it to your error type and show the message as is.
       </p>
     </DocsShell>
   );

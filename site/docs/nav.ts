@@ -10,6 +10,7 @@ export const DOCS: DocGroup[] = [
       { title: "Installation", href: "/docs/installation", description: "Add Tendkit to a Next.js app with the shadcn CLI and create the tables." },
       { title: "The service", href: "/docs/service", description: "createSupport: storage, channels, notifications, automatic replies and every option." },
       { title: "Your directory", href: "/docs/directory", description: "Tell Tendkit who wrote: users, customers and agents from your own database." },
+      { title: "API route", href: "/docs/api", description: "createSupportHandler: one route for the screens, the portal, webhooks and scheduled work, behind your own sign-in." },
       { title: "Webhooks and scheduling", href: "/docs/webhooks", description: "Receive provider webhooks and run the job that polls and renews channels." },
     ],
   },

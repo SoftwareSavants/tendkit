@@ -534,8 +534,10 @@ export default function Ai() {
 
       <H2 id="screens">Screens</H2>
       <p>
-        The AI parts are in <code>support-ui</code> and appear when your client has <code>ai</code>. Expose the methods
-        through your API, then add them to the client:
+        The AI parts are in <code>support-ui</code> and appear when your client has <code>ai</code>. With the{" "}
+        <Link href="/docs/api">API route</Link>, <code>createSupportClient({"{ ai: true }"})</code> has every client
+        method on this page, and <code>transcribe</code> too when you also pass <code>transcribe: true</code> (see{" "}
+        <a href="#voice">Voice</a>). On your own API, expose the methods, then add them to the client:
       </p>
       <Code title="app/api/support/route.ts" lang="ts" code={API} />
       <Code title="app/admin/support/client.ts" lang="tsx" code={CLIENT} />
@@ -579,8 +581,9 @@ export default function Ai() {
       <ul>
         <li>
           <strong>With a transcription model.</strong> Set <code>transcriptionModel</code> to any AI SDK transcription
-          model (OpenAI, ElevenLabs, Deepgram, Groq and others) and add <code>transcribe</code> to your client. The
-          browser records, your server passes the audio to the provider, and the provider detects the language.
+          model (OpenAI, ElevenLabs, Deepgram, Groq and others) and add <code>transcribe</code> to your client (
+          <code>createSupportClient({"{ ai: true, transcribe: true }"})</code> with the API route). The browser
+          records, your server passes the audio to the provider, and the provider detects the language.
         </li>
         <li>
           <strong>Without one.</strong> The reply box uses the browser&apos;s own speech recognition (the Web Speech API,

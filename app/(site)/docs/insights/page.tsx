@@ -114,8 +114,10 @@ export default function Insights() {
 
       <H2 id="set-it-up">Set it up</H2>
       <p>
-        Apply <code>0005_insights.sql</code> (three indexes, no new tables), expose <code>support.stats</code> and the
-        new list filters, and add <code>stats</code> to your client:
+        Apply <code>0005_insights.sql</code> (three indexes, no new tables) and mount the page. With the{" "}
+        <Link href="/docs/api">API route</Link>, <code>createSupportClient</code> already has <code>stats</code> and the
+        list filters. On your own API, expose <code>support.stats</code> and the new list filters, and add{" "}
+        <code>stats</code> to your client:
       </p>
       <Code title="app/api/support/route.ts" lang="ts" code={API} />
       <Code title="app/admin/support/client.ts" lang="ts" code={CLIENT} />

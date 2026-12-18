@@ -9,6 +9,28 @@ export const metadata: Metadata = {
   alternates: { canonical: "/docs/portal" },
 };
 
+const ROUTE = `// app/api/support/[...tendkit]/route.ts
+const handler = createSupportHandler({
+  // …support, agent, cronSecret
+  customer: async () => {
+    const user = await getUser();
+    if (!user) return null;
+    return {
+      customerId: user.accountId,
+      userId: user.id,
+      email: user.email,
+      name: user.name,
+      locale: user.locale,
+      seesAll: user.isAccountAdmin,
+    };
+  },
+});
+
+// app/support/client.ts
+import { createSupportPortalClient } from "@/components/support/fetch-client";
+
+export const portalClient = createSupportPortalClient();`;
+
 const API = `const s = support();
 const access = { customerId: user.accountId, userId: user.isAccountAdmin ? null : user.id };
 
@@ -62,13 +84,19 @@ export default function Portal() {
       </p>
 
       <H2 id="api">API</H2>
+      <p>
+        Give the <Link href="/docs/api">API route</Link> the signed-in customer with <code>customer</code>, and use{" "}
+        <code>createSupportPortalClient</code> as the client:
+      </p>
+      <Code title="The route and the client" lang="ts" code={ROUTE} />
+      <p>On your own API instead, these are the calls, with who is asking taken from your session:</p>
       <Code title="Your API" lang="ts" code={API} />
 
       <H2 id="screens">Screens</H2>
       <Code title="app/support" lang="tsx" code={PAGES} />
       <Props
         rows={[
-          { name: "client", type: "SupportPortalClient", required: true, description: "list, get, create, reply and attachmentUrl, backed by your API. Optional: ask, rateAnswer and escalate for the Ask box." },
+          { name: "client", type: "SupportPortalClient", required: true, description: "createSupportPortalClient(), or your own: list, get, create, reply and attachmentUrl, and optionally ask, rateAnswer and escalate for the Ask box." },
           { name: "listHref", type: "string", required: true, description: "The requests list." },
           { name: "requestHref", type: "(id) => string", required: true, description: "One request." },
           { name: "t / locale", type: "", description: "As for the agent screens." },
@@ -85,10 +113,10 @@ export default function Portal() {
       </p>
       <p>
         It appears when the portal client has <code>ask</code> and <code>list()</code> returns <code>ask: true</code>,
-        which <code>support.portal.list</code> does once your team has switched instant answers on in AI settings. Add{" "}
-        <code>ask</code>, <code>rateAnswer</code> and <code>escalate</code> to your client, backed by{" "}
-        <code>support.portal.ask</code>, <code>rateAnswer</code> and <code>escalate</code> with the{" "}
-        <code>customerId</code> and <code>userId</code> from your session. See{" "}
+        which <code>support.portal.list</code> does once your team has switched instant answers on in AI settings.{" "}
+        <code>createSupportPortalClient</code> has <code>ask</code>, <code>rateAnswer</code> and <code>escalate</code>;
+        on your own API, back them with <code>support.portal.ask</code>, <code>rateAnswer</code> and{" "}
+        <code>escalate</code> with the <code>customerId</code> and <code>userId</code> from your session. See{" "}
         <Link href="/docs/proactive#self-serve">Self-serve in the portal</Link> for the wiring, what it answers from
         and what keeps it safe.
       </p>
@@ -99,8 +127,9 @@ export default function Portal() {
 
       <H2 id="access">Who sees what</H2>
       <Callout>
-        You decide. Pass <code>customerId</code> to scope everything to one customer account, and <code>userId</code> to
-        narrow it further to the requests a person opened. Attachment links go through the same check.
+        You decide. <code>customerId</code> scopes everything to one customer account, and a person sees only the
+        requests they opened unless you return <code>seesAll: true</code> (on your own API, <code>userId</code> narrows
+        it, and null widens it). Attachment links go through the same check.
       </Callout>
     </DocsShell>
   );
