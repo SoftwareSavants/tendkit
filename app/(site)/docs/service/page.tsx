@@ -128,8 +128,9 @@ export default function Service() {
         ]}
       />
       <p>
-        Switch on <code>type</code> and ignore the types you don&apos;t handle: later versions add new ones. To let agents
-        answer from the alert email itself, see{" "}
+        Switch on <code>type</code> and ignore the types you don&apos;t handle: later versions add new ones. For all of
+        them by email, in each agent&apos;s language, pass <code>emailAlerts</code>: see{" "}
+        <Link href="/docs/alerts">Alert emails</Link>. To let agents answer from your own alerts, see{" "}
         <a href="/docs/email#reply-from-the-alert">Reply from the alert</a>.
       </p>
 

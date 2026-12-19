@@ -13,6 +13,7 @@ const ITEMS = [
   ["support-postgres", "Drizzle schema, migration and store for Postgres."],
   ["support-d1", "The same for SQLite and Cloudflare D1, without transactions."],
   ["support-ai-*", "Optional AI: triage, summaries and suggested replies, with any AI SDK model."],
+  ["support-alerts", "Alert emails for your team, in each agent's language. Agents answer customers from their inbox. Send with Resend or any provider."],
   ["support-ui", "The inbox, ticket, composer, customer linking and customer portal screens."],
   ["channel-*", "One adapter per provider: Resend, Microsoft 365, Gmail, SMTP/IMAP, Twilio, WhatsApp, Telegram and a signed API."],
 ];
