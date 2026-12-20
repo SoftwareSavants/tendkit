@@ -1,0 +1,109 @@
+/**
+ * Clicks through an installed starter's screens in Chromium: the parts where Radix and Base UI
+ * differ (the assignee filter's label, the "…" menu, the status and assignee menus) and a reply.
+ * Run it from the app, where `playwright` is installed:
+ *
+ *   node click-through.mjs <app url>
+ *
+ * Environment: AGENT_COOKIE and CUSTOMER_COOKIE when the app has real sign-in.
+ */
+
+import { chromium } from "playwright";
+
+const [base = "http://localhost:3000"] = process.argv.slice(2);
+const subject = `Card declined at checkout ${Date.now()}`;
+
+const browser = await chromium.launch();
+const context = (cookie) => {
+  const pairs = (cookie ?? "").split(/;\s*/).filter(Boolean);
+  return browser.newContext().then(async (ctx) => {
+    await ctx.addCookies(pairs.map((pair) => ({ name: pair.split("=")[0], value: pair.slice(pair.indexOf("=") + 1), url: base })));
+    ctx.setDefaultTimeout(15_000);
+    return ctx;
+  });
+};
+
+async function step(name, run) {
+  const started = Date.now();
+  await run();
+  console.log(`ok  ${name} (${Date.now() - started} ms)`);
+}
+
+const customer = await (await context(process.env.CUSTOMER_COOKIE)).newPage();
+const agent = await (await context(process.env.AGENT_COOKIE)).newPage();
+let requestUrl;
+
+try {
+  await step("portal: a customer opens a request", async () => {
+    await customer.goto(`${base}/support`);
+    await customer.getByRole("button", { name: "New request" }).first().click();
+    const dialog = customer.getByRole("dialog");
+    await dialog.getByLabel("Subject").fill(subject);
+    await dialog.getByLabel("Message").fill("My card was declined twice today.");
+    await dialog.getByRole("button", { name: "Send" }).click();
+    await customer.waitForURL(/\/support\/[0-9a-f-]{36}$/);
+    requestUrl = customer.url();
+  });
+
+  await step("inbox: the assignee filter shows its label, not its value", async () => {
+    await agent.goto(`${base}/inbox`);
+    await agent.getByText(subject).waitFor();
+    const filter = agent.getByRole("combobox", { name: "Assignee" });
+    await filter.click();
+    await agent.getByRole("option", { name: "Assigned to me" }).click();
+    await assertText(filter, "Assigned to me");
+    await filter.click();
+    await agent.getByRole("option", { name: "Anyone" }).click();
+    await assertText(filter, "Anyone");
+  });
+
+  await step("ticket: the status menu changes the status and closes", async () => {
+    await agent.getByText(subject).click();
+    await agent.waitForURL(/\/inbox\/[0-9a-f-]{36}$/);
+    await agent.getByRole("button", { name: /^Status:/ }).click();
+    await agent.getByRole("menuitemradio", { name: "Waiting on customer" }).click();
+    await agent.getByRole("menu").waitFor({ state: "hidden" });
+    await assertText(agent.getByRole("button", { name: /^Status:/ }), "Waiting on customer");
+  });
+
+  await step("ticket: the assignee menu assigns and closes", async () => {
+    await agent.getByRole("button", { name: /^Assignee:/ }).click();
+    await agent.getByRole("menuitemradio", { name: "Me" }).click();
+    await agent.getByRole("menu").waitFor({ state: "hidden" });
+    await assertText(agent.getByRole("button", { name: /^Assignee:/ }), "You");
+  });
+
+  await step('ticket: "…" opens Change customer', async () => {
+    await agent.getByRole("button", { name: "More actions" }).click();
+    await agent.getByRole("menuitem", { name: "Change customer" }).click();
+    const dialog = agent.getByRole("dialog");
+    await dialog.waitFor();
+    await agent.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+  });
+
+  await step("ticket: the agent attaches a file and replies", async () => {
+    await agent.locator('input[type="file"]').setInputFiles({ name: "receipt-1042.txt", mimeType: "text/plain", buffer: Buffer.from("Order 1042, USD 129.00\n") });
+    await agent.getByRole("button", { name: /receipt-1042\.txt/ }).waitFor();
+    await agent.getByRole("textbox", { name: "Reply" }).fill("Thanks, Priya. The bank blocked it; it works now.");
+    await agent.getByRole("button", { name: "Send", exact: true }).click();
+    await agent.getByText("The bank blocked it; it works now.").waitFor();
+  });
+
+  await step("portal: the customer sees the reply and downloads the file", async () => {
+    await customer.goto(requestUrl);
+    await customer.getByText("The bank blocked it; it works now.").waitFor();
+    const [download] = await Promise.all([customer.waitForEvent("download"), customer.getByRole("button", { name: /receipt-1042\.txt/ }).click()]);
+    if (download.suggestedFilename() !== "receipt-1042.txt") throw new Error(`Downloaded ${download.suggestedFilename()}`);
+  });
+} catch (error) {
+  await agent.screenshot({ path: "click-through-agent.png", fullPage: true }).catch(() => {});
+  await customer.screenshot({ path: "click-through-customer.png", fullPage: true }).catch(() => {});
+  throw error;
+} finally {
+  await browser.close();
+}
+
+async function assertText(locator, expected) {
+  await locator.filter({ hasText: expected }).waitFor({ timeout: 5_000 });
+}

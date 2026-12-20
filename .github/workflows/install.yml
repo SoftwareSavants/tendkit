@@ -1,0 +1,114 @@
+name: Install
+
+# Installs the starter from this commit's public/r into a fresh Next.js app, as the docs say, and
+# drives it over HTTP and in a browser. Runs the steps in AGENTS.md's "Testing an install end to end".
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  starter:
+    name: Starter (${{ matrix.base }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # shadcn/ui's two component libraries: Base UI (the default) and Radix.
+        base: [base, radix]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      URL: http://localhost:3000
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      # Test values, for this job only.
+      SUPPORT_FILES_SECRET: ci-files-secret-0123456789abcdef0123456789abcdef
+      CRON_SECRET: ci-cron-secret
+      SESSION_SECRET: ci-session-secret
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Serve this commit's registry
+        run: node tests/install/serve-registry.mjs 4100 &
+
+      - name: Create a Next.js app
+        run: |
+          echo "APP=$(dirname "$GITHUB_WORKSPACE")/acme" >> "$GITHUB_ENV"
+          cd "$(dirname "$GITHUB_WORKSPACE")" && npx --yes create-next-app@latest acme --yes
+
+      - name: Set up shadcn/ui with ${{ matrix.base }}
+        working-directory: ${{ env.APP }}
+        run: npx --yes shadcn@latest init -b ${{ matrix.base }} -p nova -y --no-monorepo
+
+      - name: Add the starter
+        working-directory: ${{ env.APP }}
+        run: npx shadcn@latest add http://localhost:4100/r/starter.json
+
+      - name: Type-check and build
+        working-directory: ${{ env.APP }}
+        run: npx next typegen && npx tsc --noEmit && npm run build
+
+      - name: Create the tables, twice
+        working-directory: ${{ env.APP }}
+        run: node src/lib/support/migrate.mjs && node src/lib/support/migrate.mjs
+
+      - name: Before sign-in is connected, a production build lets nobody in
+        working-directory: ${{ env.APP }}
+        run: |
+          node node_modules/next/dist/bin/next start -p 3000 > locked.log 2>&1 &
+          for i in $(seq 60); do curl -fs -o /dev/null "$URL" && break; sleep 1; done
+          node "$GITHUB_WORKSPACE/tests/install/smoke.mjs" "$URL" --locked
+          grep -q "has no sign-in yet" locked.log
+          kill $!
+
+      # The docs' way: replace lib/support/auth.ts and lib/support/directory.ts.
+      - name: Connect sign-in
+        working-directory: ${{ env.APP }}
+        run: |
+          cp "$GITHUB_WORKSPACE"/tests/install/app/lib/support/*.ts src/lib/support/
+          npx tsc --noEmit && npm run build
+
+      - name: Start the app
+        working-directory: ${{ env.APP }}
+        run: |
+          node node_modules/next/dist/bin/next start -p 3000 > server.log 2>&1 &
+          for i in $(seq 60); do curl -fs -o /dev/null "$URL" && break; sleep 1; done
+          echo "AGENT_COOKIE=$(node "$GITHUB_WORKSPACE/tests/install/session-cookie.mjs" user_emma)" >> "$GITHUB_ENV"
+          echo "CUSTOMER_COOKIE=$(node "$GITHUB_WORKSPACE/tests/install/session-cookie.mjs" user_priya)" >> "$GITHUB_ENV"
+
+      - name: Portal, inbox, reply, files and cron over HTTP
+        run: node tests/install/smoke.mjs "$URL"
+
+      - name: Click through the screens in Chromium
+        working-directory: ${{ env.APP }}
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          cp "$GITHUB_WORKSPACE/tests/install/click-through.mjs" .
+          node click-through.mjs "$URL"
+
+      - name: Server log and screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-${{ matrix.base }}
+          path: |
+            ${{ env.APP }}/*.log
+            ${{ env.APP }}/*.png
+          if-no-files-found: ignore
