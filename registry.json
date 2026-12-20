@@ -653,6 +653,37 @@
           "target": "~/components/support/support-ask.tsx"
         }
       ]
+    },
+    {
+      "name": "support-alerts",
+      "type": "registry:item",
+      "title": "Alert emails",
+      "description": "Your team's alert emails: new tickets, replies, assignments, bounces and likely incidents, in each agent's language. Agents reply from their inbox. Send with Resend or any provider.",
+      "registryDependencies": [
+        "https://tendkit.softwaresavants.dev/r/support.json"
+      ],
+      "files": [
+        {
+          "path": "registry/support/alerts/index.ts",
+          "type": "registry:file",
+          "target": "~/lib/support/alerts/index.ts"
+        },
+        {
+          "path": "registry/support/alerts/templates.ts",
+          "type": "registry:file",
+          "target": "~/lib/support/alerts/templates.ts"
+        },
+        {
+          "path": "registry/support/alerts/messages.ts",
+          "type": "registry:file",
+          "target": "~/lib/support/alerts/messages.ts"
+        },
+        {
+          "path": "registry/support/alerts/resend.ts",
+          "type": "registry:file",
+          "target": "~/lib/support/alerts/resend.ts"
+        }
+      ]
     }
   ]
 }

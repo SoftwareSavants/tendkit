@@ -669,7 +669,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     await store.updateMessage(message.id, { deliveryStatus: event.status, deliveryError: event.error ?? null });
     if (event.status === "failed" && current !== "failed") {
       const ticket = await store.getTicket(message.ticketId);
-      if (ticket) await safeNotify({ type: "message.failed", ticket, message: { ...message, deliveryStatus: "failed" } });
+      if (ticket) await safeNotify({ type: "message.failed", ticket, message: { ...message, deliveryStatus: "failed", deliveryError: event.error ?? null } });
     }
     return { result: "updated" as const };
   }

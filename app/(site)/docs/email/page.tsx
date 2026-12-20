@@ -165,6 +165,10 @@ export default function Email() {
           the agent with <code>reply.not_sent</code> and keeps the answers as their note.
         </li>
       </ul>
+      <p>
+        <Link href="/docs/alerts">Alert emails</Link> send these for you, with Edit and send and Answer, in each
+        agent&apos;s language. To build your own:
+      </p>
       <Code lang="ts" code={ALERT} />
       <Callout title="Only the agent, only from their mailbox">
         An email to these addresses counts when it comes from that agent&apos;s email in <code>listAgents</code>, passes
