@@ -50,7 +50,7 @@ jobs:
       - name: Create a Next.js app
         run: |
           echo "APP=$(dirname "$GITHUB_WORKSPACE")/acme" >> "$GITHUB_ENV"
-          cd "$(dirname "$GITHUB_WORKSPACE")" && npx --yes create-next-app@latest acme --yes
+          cd "$(dirname "$GITHUB_WORKSPACE")" && npx --yes create-next-app@latest acme --yes --src-dir
 
       - name: Set up shadcn/ui with ${{ matrix.base }}
         working-directory: ${{ env.APP }}
