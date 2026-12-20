@@ -2613,6 +2613,9 @@ function dedupeAddresses(addresses: Address[], exclude: string[] = []): Address[
   });
 }
 
+/** The last part of a storage key: ASCII letters, digits, "_", "." and "-". */
 function safeFilename(name: string) {
-  return name.replace(/[^\w.\-]+/g, "_").slice(-120) || "file";
+  const safe = name.replace(/[^\w.\-]+/g, "_").slice(-120);
+  // "." and ".." would be read as path segments by URLs and file systems.
+  return safe && safe !== "." && safe !== ".." ? safe : "file";
 }
