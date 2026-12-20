@@ -83,7 +83,7 @@ export default function Service() {
           { name: "store", type: "SupportStore", required: true, description: "createPostgresStore(db) or createD1Store(db)." },
           { name: "storage", type: "AttachmentStorage", required: true, description: "Where attachment bytes live. See below." },
           { name: "channels", type: "Channel[]", required: true, description: <>The adapters you use. Each needs a unique, permanent <code>id</code>.</> },
-          { name: "directory", type: "SupportDirectory", required: true, description: <>Who people are. See <Link href="/docs/directory">Your directory</Link>.</> },
+          { name: "directory", type: "SupportDirectory", required: true, description: <>Who people are. See <Link href="/docs/directory">Auth and directory</Link>.</> },
           { name: "notify", type: "(n) => Promise<void>", description: "Alerts to your team. Errors are logged, never thrown into ingestion." },
           { name: "acknowledgement", type: "(ctx) => { text } | null", description: "The automatic first reply to new tickets. Return null to skip one." },
           { name: "signature", type: "(agent) => string", default: "the agent's first name", description: "Appended to email replies only; the stored text stays what the agent wrote." },
@@ -105,6 +105,10 @@ export default function Service() {
       <p>
         Inbound attachments are copied into your storage as they arrive, and agents upload files to replies and notes.
         Download links are created on demand and expire after five minutes.
+      </p>
+      <p>
+        <Link href="/docs/storage">Storage</Link> has adapters for S3 and compatible stores, Supabase Storage and a folder
+        on disk. Any other store takes three methods:
       </p>
       <Code title="lib/support/storage.ts" lang="ts" code={STORAGE} />
       <Callout title="Serve files as downloads">

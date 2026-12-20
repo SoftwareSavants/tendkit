@@ -684,6 +684,38 @@
           "target": "~/lib/support/alerts/resend.ts"
         }
       ]
+    },
+    {
+      "name": "storage-s3",
+      "type": "registry:item",
+      "title": "S3 storage",
+      "description": "Attachments in AWS S3 or any S3-compatible store (Cloudflare R2, MinIO, Backblaze B2, Tigris, DigitalOcean Spaces, Supabase's S3 endpoint), signed with WebCrypto and no SDK.",
+      "registryDependencies": [
+        "https://tendkit.softwaresavants.dev/r/support.json"
+      ],
+      "files": [
+        {
+          "path": "registry/support/storage/s3.ts",
+          "type": "registry:file",
+          "target": "~/lib/support/storage/s3.ts"
+        }
+      ]
+    },
+    {
+      "name": "storage-supabase",
+      "type": "registry:item",
+      "title": "Supabase Storage",
+      "description": "Attachments in a private Supabase Storage bucket, through its REST API with fetch.",
+      "registryDependencies": [
+        "https://tendkit.softwaresavants.dev/r/support.json"
+      ],
+      "files": [
+        {
+          "path": "registry/support/storage/supabase.ts",
+          "type": "registry:file",
+          "target": "~/lib/support/storage/supabase.ts"
+        }
+      ]
     }
   ]
 }
