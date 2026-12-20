@@ -29,6 +29,7 @@ import { TicketInsightBar, foreignLanguage, languageName, useMessageTranslation 
 import { ApprovedAnswerDialog, ArticleDialog } from "./memory";
 import { RunActionDialog } from "./actions";
 import { AutopilotMark, OutreachMark, autopilotMark, outreachMark } from "./autopilot";
+import { ScheduledReplies } from "./send-later";
 
 /** One ticket: the conversation, the reply box, and the customer next to it. */
 export function SupportTicket({ ticketId }: { ticketId: string }) {
@@ -82,6 +83,7 @@ export function SupportTicket({ ticketId }: { ticketId: string }) {
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
         <div className="space-y-3">
           <Timeline detail={detail} agents={agents.data ?? []} />
+          <ScheduledReplies detail={detail} agents={agents.data ?? []} />
           {detail.ticket.status === "spam" ? (
             <p className="rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground">{t("ticket.spamNotice")}</p>
           ) : (

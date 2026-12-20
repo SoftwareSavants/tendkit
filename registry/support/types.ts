@@ -129,7 +129,46 @@ export type TicketEvent = {
   createdAt: Date;
 };
 
-export type Agent = { id: string; name: string; email?: string | null };
+export type Agent = {
+  id: string;
+  name: string;
+  email?: string | null;
+  /** IANA, such as "Europe/Paris": the times an agent writes in a "send at 9" email are in it. Defaults to `createSupport({ timeZone })`. */
+  timeZone?: string | null;
+};
+
+/**
+ * A reply an agent wrote to go out later (`support.scheduleReply`). `runScheduled` sends it once
+ * `sendAt` has passed, through `reply()`, unless the customer wrote or someone else replied after
+ * it was scheduled or last edited: then it's kept as the author's note instead.
+ */
+export type ScheduledReply = {
+  id: string;
+  ticketId: string;
+  /** The agent who wrote it. It goes out as theirs, whoever sends or edits it. */
+  authorId: string;
+  text: string;
+  /** Uploads to the ticket, sent with it. */
+  attachmentIds: string[];
+  /** The status the ticket takes when it goes. Null: waiting, as with `reply`. */
+  status: "open" | "waiting" | "solved" | null;
+  /** Who to copy, replacing the default. Null: the default when it goes. Email only. */
+  cc: Address[] | null;
+  /** The Copilot suggestion it started from. */
+  suggestionId: string | null;
+  sendAt: Date;
+  /** "sending" while `runScheduled` or Send now has it: it can no longer be edited or cancelled. */
+  state: "scheduled" | "sending";
+  claimedAt: Date | null;
+  createdAt: Date;
+  /** When it was scheduled or last edited: what was written on the ticket after this holds it. */
+  updatedAt: Date;
+};
+
+export type NewScheduledReply = Pick<
+  ScheduledReply,
+  "ticketId" | "authorId" | "text" | "attachmentIds" | "status" | "cc" | "suggestionId" | "sendAt" | "createdAt"
+>;
 
 /** The alert a customer's message sends your team: a new ticket, or a reply on one. */
 export type ArrivalAlert = "ticket.created" | "ticket.customer_replied";

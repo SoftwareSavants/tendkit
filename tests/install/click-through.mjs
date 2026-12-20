@@ -1,6 +1,7 @@
 /**
  * Clicks through an installed starter's screens in Chromium: the parts where Radix and Base UI
- * differ (the assignee filter's label, the "…" menu, the status and assignee menus) and a reply.
+ * differ (the assignee filter's label, the "…" menu, the status and assignee menus, Send later's
+ * menu and dialogs) and a reply.
  * Run it from the app, where `playwright` is installed:
  *
  *   node click-through.mjs <app url>
@@ -95,6 +96,39 @@ try {
     await customer.getByText("The bank blocked it; it works now.").waitFor();
     const [download] = await Promise.all([customer.waitForEvent("download"), customer.getByRole("button", { name: /receipt-1042\.txt/ }).click()]);
     if (download.suggestedFilename() !== "receipt-1042.txt") throw new Error(`Downloaded ${download.suggestedFilename()}`);
+  });
+
+  await step("ticket: Send later schedules a reply, which can be edited and sent now", async () => {
+    await agent.getByRole("textbox", { name: "Reply" }).fill("Checking in: did the payment go through?");
+    await agent.getByRole("button", { name: "Send later" }).click();
+    await agent.getByRole("menuitem", { name: /^Tomorrow/ }).click();
+    await agent.getByRole("menu").waitFor({ state: "hidden" });
+    const card = agent.locator("article").filter({ hasText: "Scheduled for" });
+    await card.getByText("Checking in: did the payment go through?").waitFor();
+    await card.getByRole("button", { name: "Edit" }).click();
+    const dialog = agent.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "Reply" }).fill("Checking in, Priya: did the payment go through?");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await card.getByText("Checking in, Priya: did the payment go through?").waitFor();
+    await card.getByRole("button", { name: "Send now" }).click();
+    await card.waitFor({ state: "detached" });
+    await agent.getByText("Checking in, Priya: did the payment go through?").waitFor();
+  });
+
+  await step("ticket: a reply scheduled for a picked time can be discarded", async () => {
+    await agent.getByRole("textbox", { name: "Reply" }).fill("One more thing about order 1042.");
+    await agent.getByRole("button", { name: "Send later" }).click();
+    await agent.getByRole("menuitem", { name: "Pick a date and time…" }).click();
+    const dialog = agent.getByRole("dialog");
+    await dialog.getByText(/^Time zone: /).waitFor();
+    await dialog.getByRole("button", { name: "Schedule" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    const card = agent.locator("article").filter({ hasText: "Scheduled for" });
+    await card.getByRole("button", { name: "Cancel" }).click();
+    await card.getByRole("button", { name: "Discard" }).click();
+    await card.waitFor({ state: "detached" });
+    await agent.getByRole("button", { name: "Send later" }).waitFor();
   });
 } catch (error) {
   await agent.screenshot({ path: "click-through-agent.png", fullPage: true }).catch(() => {});

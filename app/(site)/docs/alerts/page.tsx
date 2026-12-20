@@ -61,7 +61,8 @@ const RECIPIENTS = [
   ["message.failed", "Reply not delivered", "The assignee, or everyone."],
   ["insights.spike", "Likely incident", "Every agent. With AI only."],
   ["ticket.redrafted", "New suggested reply", "Only the agent who emailed the answers."],
-  ["reply.not_sent", "Your reply wasn't sent", "Only the agent whose alert it was, at their email from listAgents. Never at the address it came from: whoever sent it may have forged it."],
+  ["reply.not_sent", "Your reply wasn't sent", "Only the agent whose alert it was, or who scheduled the reply, at their email from listAgents. Never at the address it came from: whoever sent it may have forged it."],
+  ["reply.scheduled", "Reply scheduled", "Only the agent who scheduled it by email."],
 ];
 
 export default function Alerts() {
@@ -112,7 +113,7 @@ export default function Alerts() {
           { name: "ticketUrl", type: "(ticketId: string) => string", description: "A ticket's absolute URL.", default: "inboxUrl followed by /<ticket id>" },
           { name: "teamName", type: "string", description: <>Your team&apos;s name, at the end of each alert: &quot;You&apos;re receiving this because you&apos;re on the Acme team.&quot; Without it, &quot;the support team&quot;.</> },
           { name: "locale", type: "(agent) => string | null", description: <>The language an agent reads alerts in, and it can be async. See <a href="#languages">Languages</a>. If it throws, that agent gets English.</>, default: "English for everyone" },
-          { name: "timeZone", type: "string", description: "The time zone of the times in alerts, such as when Autopilot sends a reply it holds. emailAlerts throws for an unknown one.", default: '"UTC"' },
+          { name: "timeZone", type: "string", description: "The time zone of the times in alerts, such as when Autopilot sends a reply it holds. Reply scheduled uses the agent's own instead. emailAlerts throws for an unknown one.", default: '"UTC"' },
           { name: "threadDomain", type: "string", description: "The domain of the thread id a ticket's alerts share.", default: "inboxUrl's host" },
           { name: "log", type: "(level, message, data?) => void", description: "Where failures go.", default: "console" },
         ]}
@@ -171,7 +172,13 @@ export default function Alerts() {
         </li>
         <li>
           <strong>Your reply wasn&apos;t sent:</strong> why, what to do instead, and whether their words were kept on the
-          ticket as an internal note.
+          ticket as an internal note. For a scheduled reply, &quot;Your scheduled reply wasn&apos;t sent&quot;, and for a
+          &quot;send at …&quot; line it couldn&apos;t read, the line itself.
+        </li>
+        <li>
+          <strong>Reply scheduled:</strong> when the reply goes, in the agent&apos;s time zone with its name (&quot;Wed,
+          Nov 4, 09:00 EST&quot;), the reply, and that it isn&apos;t sent if the customer writes again or someone else
+          replies first.
         </li>
         <li>
           <strong>Likely incident:</strong> the topic, how many customers opened how many tickets since when, what&apos;s
@@ -188,7 +195,9 @@ export default function Alerts() {
         Each agent gets their own <Link href="/docs/email#reply-from-the-alert">reply addresses</Link>. On New ticket, New
         reply and New suggested reply, the Reply-To is that agent&apos;s: what they reply goes to the customer, and
         &quot;send&quot; alone sends the suggested reply. Edit and send and Answer open emails to their other two addresses.
-        The alert says so under the suggested reply, and its footer says replies go to the customer.
+        The alert says so under the suggested reply, and its footer says replies go to the customer and how to send
+        later: a first line such as &quot;send tomorrow at 9:00&quot; <Link href="/docs/email#send-later">schedules the
+        reply</Link>.
       </p>
       <ul>
         <li>

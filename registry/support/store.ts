@@ -6,6 +6,8 @@ import type {
   Identity,
   Message,
   NewAgentToken,
+  NewScheduledReply,
+  ScheduledReply,
   Ticket,
   TicketEvent,
   TicketStatus,
@@ -100,7 +102,27 @@ export interface SupportStore {
   clearAgentAnswer(token: string, since: Date): Promise<boolean>;
   /** Kept answers that arrived before `staleBefore`, with no attempt started since then. Oldest first. */
   listAgentAnswers(input: { staleBefore: Date; limit: number }): Promise<AgentToken[]>;
+
+  /* Scheduled replies (`0012_scheduled_replies.sql`): one per ticket and author at a time. */
+
+  /** Null when the author already has one on the ticket. */
+  insertScheduledReply(input: NewScheduledReply): Promise<ScheduledReply | null>;
+  getScheduledReply(id: string): Promise<ScheduledReply | null>;
+  /** The scheduled replies of these tickets, soonest first. */
+  listScheduledReplies(ticketIds: string[]): Promise<ScheduledReply[]>;
+  /** Changes a reply still in "scheduled" and stamps `updatedAt`. Null when it's gone or being sent. */
+  updateScheduledReply(id: string, patch: ScheduledReplyPatch, at: Date): Promise<ScheduledReply | null>;
+  /** Moves a reply from "scheduled" to "sending", once: null for every caller but the first. */
+  claimScheduledReply(id: string, at: Date): Promise<ScheduledReply | null>;
+  /** Gives a claimed reply back, as "scheduled". */
+  releaseScheduledReply(id: string): Promise<void>;
+  /** Removes it. `state`: only in that state. False when nothing was removed. */
+  deleteScheduledReply(id: string, state?: ScheduledReply["state"]): Promise<boolean>;
+  /** Replies in "scheduled" whose `sendAt` is at or before `due`, and replies in "sending" claimed before `staleBefore`. Oldest first. */
+  listDueScheduledReplies(input: { due: Date; staleBefore: Date; limit: number }): Promise<ScheduledReply[]>;
 }
+
+export type ScheduledReplyPatch = Partial<Pick<ScheduledReply, "text" | "attachmentIds" | "status" | "cc" | "sendAt">>;
 
 export type NewContact = {
   name: string | null;

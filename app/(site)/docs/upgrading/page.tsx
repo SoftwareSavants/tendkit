@@ -17,8 +17,9 @@ export default function Upgrading() {
         { id: "see-what-changed", title: "See what changed" },
         { id: "keep-diffs-small", title: "Keep diffs small" },
         { id: "schema-changes", title: "Schema changes" },
-        { id: "proactive", title: "Taking Proactive and self-serve" },
+        { id: "send-later", title: "Taking send later" },
         { id: "reply-from-the-alert", title: "Taking reply from the alert" },
+        { id: "proactive", title: "Taking Proactive and self-serve" },
       ]}
     >
       <p>Copied code doesn&apos;t update itself. That&apos;s the point: you choose what to take, and when.</p>
@@ -64,10 +65,52 @@ export default function Upgrading() {
         <Link href="/docs/ai#questions">questions a draft asks the agent</Link> (a <code>questions</code> column on{" "}
         <code>support_suggestions</code>), <code>0010_reply_by_email.sql</code> for{" "}
         <Link href="/docs/email#reply-from-the-alert">replying from the alert</Link> (the{" "}
-        <code>support_agent_tokens</code> table; it ships with the store) and <code>0011_alerts.sql</code> for alerts
-        that wait for Copilot&apos;s draft (three columns and an index on <code>support_ticket_insights</code>). Apply
-        the migration before you deploy the updated code.
+        <code>support_agent_tokens</code> table; it ships with the store), <code>0011_alerts.sql</code> for alerts
+        that wait for Copilot&apos;s draft (three columns and an index on <code>support_ticket_insights</code>) and{" "}
+        <code>0012_scheduled_replies.sql</code> for <Link href="/docs/service#send-later">send later</Link> (the{" "}
+        <code>support_scheduled_replies</code> table; it ships with the store). Apply the migration before you deploy
+        the updated code.
       </p>
+
+      <H2 id="send-later">Taking send later</H2>
+      <p>
+        Apply <code>0012_scheduled_replies.sql</code> and take the new core file <code>schedule.ts</code> (the{" "}
+        <code>support</code> item), which <code>service.ts</code> and the alerts import. Scheduled replies go out from{" "}
+        <code>runScheduled</code>, so nothing new needs to run. If you changed or replaced any of these, check them:
+      </p>
+      <ul>
+        <li>
+          <strong>Your own <code>SupportStore</code>.</strong> Add the methods under &quot;Scheduled replies&quot; in{" "}
+          <code>store.ts</code>: <code>insertScheduledReply</code>, <code>getScheduledReply</code>,{" "}
+          <code>listScheduledReplies</code>, <code>updateScheduledReply</code>, <code>claimScheduledReply</code>,{" "}
+          <code>releaseScheduledReply</code>, <code>deleteScheduledReply</code> and{" "}
+          <code>listDueScheduledReplies</code>. <code>claimScheduledReply</code> must be one conditional update, so
+          only one caller gets a reply.
+        </li>
+        <li>
+          <strong>Your <code>notify</code>.</strong> <code>reply.not_sent</code> can now have <code>via</code>{" "}
+          <code>&quot;scheduled&quot;</code> (a scheduled reply held back at its time), and with{" "}
+          <code>&quot;unclear&quot;</code>, a <code>command</code>: the &quot;send at …&quot; line that couldn&apos;t be
+          read. <code>reply.scheduled</code> is new: an agent scheduled a reply from an alert. The built-in alerts handle
+          both.
+        </li>
+        <li>
+          <strong>Your directory.</strong> <code>Agent</code> gains an optional <code>timeZone</code>, and{" "}
+          <code>createSupport</code> a <code>timeZone</code> option for agents without one (UTC by default). An email
+          that says &quot;send at 9&quot; means 9:00 there.
+        </li>
+        <li>
+          <strong>Your API.</strong> <code>TicketDetail</code> gains <code>scheduledReplies</code> and{" "}
+          <code>TicketListItem</code> gains <code>scheduledAt</code>. If you don&apos;t use{" "}
+          <code>createSupportHandler</code>, add <code>scheduleReply</code>, <code>editScheduledReply</code>,{" "}
+          <code>sendScheduledReply</code> and <code>cancelScheduledReply</code> to your client, with the signed-in
+          agent&apos;s id as <code>agentId</code>.
+        </li>
+        <li>
+          <strong>The screens.</strong> One new file, <code>send-later.tsx</code>. Send later shows only when the client
+          has <code>scheduleReply</code>.
+        </li>
+      </ul>
 
       <H2 id="reply-from-the-alert">Taking reply from the alert</H2>
       <p>

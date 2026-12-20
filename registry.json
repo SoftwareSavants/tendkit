@@ -48,6 +48,11 @@
           "path": "registry/support/proactive.ts",
           "type": "registry:file",
           "target": "lib/support/proactive.ts"
+        },
+        {
+          "path": "registry/support/schedule.ts",
+          "type": "registry:file",
+          "target": "lib/support/schedule.ts"
         }
       ]
     },
@@ -92,6 +97,11 @@
           "path": "registry/support/postgres/migrations/0010_reply_by_email.sql",
           "type": "registry:file",
           "target": "lib/support/postgres/0010_reply_by_email.sql"
+        },
+        {
+          "path": "registry/support/postgres/migrations/0012_scheduled_replies.sql",
+          "type": "registry:file",
+          "target": "lib/support/postgres/0012_scheduled_replies.sql"
         }
       ]
     },
@@ -136,6 +146,11 @@
           "path": "registry/support/d1/migrations/0010_reply_by_email.sql",
           "type": "registry:file",
           "target": "lib/support/d1/0010_reply_by_email.sql"
+        },
+        {
+          "path": "registry/support/d1/migrations/0012_scheduled_replies.sql",
+          "type": "registry:file",
+          "target": "lib/support/d1/0012_scheduled_replies.sql"
         }
       ]
     },
@@ -586,6 +601,11 @@
           "path": "registry/support-ui/support-composer.tsx",
           "type": "registry:file",
           "target": "components/support/support-composer.tsx"
+        },
+        {
+          "path": "registry/support-ui/send-later.tsx",
+          "type": "registry:file",
+          "target": "components/support/send-later.tsx"
         },
         {
           "path": "registry/support-ui/ai.tsx",

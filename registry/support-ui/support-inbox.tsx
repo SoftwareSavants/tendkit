@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Search, Sparkles, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, Search, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,7 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useSupport } from "./provider";
 import type { TicketListItem, TicketStatus } from "./client";
-import { contactLabel, formatDuration, formatWhen, waitLevel } from "./format";
+import { contactLabel, formatDuration, formatSendAt, formatWhen, waitLevel } from "./format";
 import { AgentAvatar, UnknownSenderBadge } from "./parts";
 import { UrgencyMark } from "./ai";
 import { SpikeAlerts } from "./support-insights";
@@ -295,6 +295,12 @@ function TicketRow({ ticket, status, agents }: { ticket: TicketListItem; status:
             <p dir="auto" className={cn("truncate text-sm", ticket.unread ? "font-semibold" : "font-medium")}>
               {ticket.subject || t("inbox.noSubject")}
             </p>
+            {ticket.scheduledAt && (
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground tabular-nums">
+                <Clock className="size-3.5" aria-hidden />
+                {t("inbox.scheduled", { when: formatSendAt(ticket.scheduledAt, locale) })}
+              </span>
+            )}
             {ticket.draftReady && (
               <span className="shrink-0 text-primary" title={t("ai.draftReady")}>
                 <Sparkles className="size-3.5" aria-label={t("ai.draftReady")} />

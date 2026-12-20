@@ -257,6 +257,58 @@ describe("alert emails", () => {
     expect(spoofed.sent[0]!.text).toContain("It came from tset.emca@leinad@example.test, not the address");
   });
 
+  it("confirms a reply scheduled by email in the agent's time zone and language, and says why a scheduled reply held back", async () => {
+    const directory = {
+      ...testDirectory,
+      async listAgents() {
+        return [
+          { id: "agent_a", name: "Daniel Kim", email: "daniel@acme.test", timeZone: "America/New_York" },
+          { id: "agent_k", name: "Priya", email: "priya@acme.test", timeZone: "Europe/Paris" },
+          { id: "agent_b", name: "Yusuf", email: "yusuf@acme.test" },
+        ];
+      },
+    };
+    const mail = alerts({ directory, locale: (agent) => (agent.id === "agent_k" ? "fr" : agent.id === "agent_b" ? "ar" : "en") });
+    const t = await setup({ notify: mail.notify, directory });
+    const { ticketId } = (await t.support.ingest("email", { type: "message", message: inbound({ receivedAt: t.now() }) })) as { ticketId: string };
+    const created = mail.to("daniel@acme.test")[0]!;
+    // Alerts that take a reply say how to send it later.
+    expect(created.text).toContain("To send yours later, start it with a line such as “send tomorrow at 9:00”.");
+
+    t.advance(60_000);
+    const replyOf = (address: string) => mail.to(address).find((email) => kind(email) === "ticket.created")!.replyTo!;
+    await t.support.ingest("email", fromAgent(replyOf("daniel@acme.test"), "send tomorrow at 9\nHi Emma, it left on Monday."));
+    await t.support.ingest("email", fromAgent(replyOf("priya@acme.test"), "envoyer demain à 14h\nBonjour Emma.", "priya@acme.test"));
+    await t.support.ingest("email", fromAgent(replyOf("yusuf@acme.test"), "أرسل غدا الساعة 9 صباحا من فضلك\nمرحبًا إيما.", "yusuf@acme.test"));
+
+    const [daniel] = mail.to("daniel@acme.test").filter((email) => kind(email) === "reply.scheduled");
+    expect(daniel!.subject).toBe(SUBJECT);
+    expect(daniel!.replyTo).toBeUndefined();
+    expect(daniel!.text).toContain("Reply scheduled");
+    expect(daniel!.text).toContain("Your reply goes out on Wed, Nov 4, 09:00 EST.");
+    expect(daniel!.text).toContain("Hi Emma, it left on Monday.");
+    expect(daniel!.text).toContain("It isn't sent if the customer writes again or someone else replies first.");
+    const [priya] = mail.to("priya@acme.test").filter((email) => kind(email) === "reply.scheduled");
+    expect(priya!.text).toContain("Votre réponse partira le mer. 4 nov., 14:00 UTC+1.");
+    // Yusuf's line had more than a time on it: held, and he's told which line, in Arabic.
+    const [yusuf] = mail.to("yusuf@acme.test").filter((email) => kind(email) === "reply.not_sent");
+    expect(yusuf!.text).toContain("تعذّر فهم الموعد في «أرسل غدا الساعة 9 صباحا من فضلك»");
+
+    // Emma writes again before Daniel's reply goes: it's kept as his note, and he's told why.
+    t.advance(60_000);
+    const { replyToken } = (await t.store.getTicket(ticketId))!;
+    await t.support.ingest("email", { type: "message", message: inbound({ to: [{ address: `support+t-${replyToken}@in.acme.test` }], text: "It arrived!", receivedAt: t.now() }) });
+    t.advance(2 * 86_400_000);
+    await t.support.runScheduled();
+    const held = mail.to("daniel@acme.test").filter((email) => kind(email) === "reply.not_sent");
+    expect(held.map((email) => email.text)).toEqual([
+      expect.stringContaining("Your scheduled reply wasn't sent. The customer wrote after you scheduled it. Read what they added, then reply."),
+    ]);
+    expect(held[0]!.text).toContain("What you wrote is saved on the ticket as an internal note.");
+    const french = mail.to("priya@acme.test").filter((email) => kind(email) === "reply.not_sent");
+    expect(french[0]!.text).toContain("Votre réponse programmée n'a pas été envoyée. Le client a écrit après que vous l'avez programmée.");
+  });
+
   it("follows who gets what: the assignee or else everyone, never a self-assignment, one email per address", async () => {
     const base = await arrival();
     const ticket = base.ticket;

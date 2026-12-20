@@ -42,7 +42,8 @@
       "openedSince": "Opened since {from}",
       "clear": "Clear filters"
     },
-    "newTicket": "New ticket"
+    "newTicket": "New ticket",
+    "scheduled": "Scheduled {when}"
   },
   "ticket": {
     "back": "Support",
@@ -114,6 +115,28 @@
       "no_recipient": "There's no address to reply to on this channel."
     },
     "replyPlaceholderAnswers": "Write a reply, or type / for an approved answer…"
+  },
+  "sendLater": {
+    "label": "Send later",
+    "tomorrow": "Tomorrow",
+    "monday": "Monday",
+    "custom": "Pick a date and time…",
+    "title": "Send later",
+    "description": "It goes out at this time unless the customer writes again or someone else replies first. Then it's kept as an internal note.",
+    "date": "Date",
+    "time": "Time",
+    "zone": "Time zone: {zone}",
+    "schedule": "Schedule",
+    "scheduledFor": "Scheduled for {when}",
+    "sending": "Sending…",
+    "edit": "Edit",
+    "editTitle": "Edit scheduled reply",
+    "save": "Save",
+    "sendNow": "Send now",
+    "cancel": "Cancel",
+    "cancelConfirm": "Discard this reply?",
+    "discard": "Discard",
+    "keep": "Keep"
   },
   "ai": {
     "urgencyLabel": "Urgency:",

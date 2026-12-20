@@ -504,6 +504,7 @@ const instruction = (value: unknown, path: string) =>
 const articleFrom = (value: unknown, path: string) =>
   isRecord(value) && Object.hasOwn(value, "gapId") ? shape({ gapId: uuid })(value, path) : shape({ ticketIds: list(uuid, 6) })(value, path);
 
+const scheduledInfo = ({ id, sendAt }: { id: string; sendAt: Date }) => ({ id, sendAt });
 const fileInfo = ({ id, filename, contentType, size }: { id: string; filename: string; contentType: string; size: number }) => ({ id, filename, contentType, size });
 const nameOf = (upload: { name?: string }) => (typeof upload.name === "string" && upload.name.trim() ? upload.name.slice(-255) : "file");
 const bytesOf = async (upload: Blob) => new Uint8Array(await upload.arrayBuffer());
@@ -567,6 +568,36 @@ const agentMethods: Record<string, Method<AgentCall>> = {
       return { id: message.id, deliveryStatus: message.deliveryStatus };
     }
   ),
+  scheduleReply: method(
+    shape({
+      ticketId: uuid,
+      text: text(20_000),
+      attachmentIds,
+      status: optional(oneOf("open", "waiting", "solved")),
+      cc: optional(list(address, 20)),
+      suggestionId: optional(nullable(uuid)),
+      sendAt: date,
+    }),
+    async (input, c) => scheduledInfo(await c.support.scheduleReply({ ...input, agentId: c.agent.id }))
+  ),
+  editScheduledReply: method(
+    shape({
+      id: uuid,
+      text: optional(text(20_000)),
+      attachmentIds,
+      status: optional(nullable(oneOf("open", "waiting", "solved"))),
+      cc: optional(nullable(list(address, 20))),
+      sendAt: optional(date),
+    }),
+    async (input, c) => scheduledInfo(await c.support.editScheduledReply({ ...input, agentId: c.agent.id }))
+  ),
+  sendScheduledReply: method(shape({ id: uuid }), async ({ id }, c) => {
+    const { message } = await c.support.sendScheduledReply({ id, agentId: c.agent.id });
+    return { id: message.id, deliveryStatus: message.deliveryStatus };
+  }),
+  cancelScheduledReply: method(shape({ id: uuid }), async ({ id }, c) => {
+    await c.support.cancelScheduledReply({ id, agentId: c.agent.id });
+  }),
   addNote: method(shape({ ticketId: uuid, text: text(20_000), attachmentIds }), async (input, c) => {
     const note = await c.support.addNote({ ticketId: input.ticketId, agentId: c.agent.id, text: input.text, attachmentIds: input.attachmentIds });
     return { id: note.id };

@@ -211,3 +211,36 @@ export const supportAgentTokens = sqliteTable(
   },
   (t) => [index("support_agent_tokens_created_idx").on(t.createdAt), index("support_agent_tokens_pending_idx").on(t.pendingSince)]
 );
+
+/**
+ * Replies agents scheduled to go out later. One per ticket and author at a time; removed once
+ * sent, kept as a note or cancelled. `state` is "sending" while one run has it, so two overlapping
+ * runs never send it twice.
+ */
+export const supportScheduledReplies = sqliteTable(
+  "support_scheduled_replies",
+  {
+    id: id(),
+    ticketId: text("ticket_id")
+      .notNull()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    authorId: text("author_id").notNull(),
+    text: text("text").notNull(),
+    attachmentIds: text("attachment_ids", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
+    /** open | waiting | solved, or null for waiting. */
+    status: text("status"),
+    /** Null: the default copy list when it goes. */
+    cc: text("cc", { mode: "json" }).$type<AddressJson[] | null>(),
+    suggestionId: text("suggestion_id"),
+    sendAt: ms("send_at").notNull(),
+    /** scheduled | sending */
+    state: text("state").notNull().default("scheduled"),
+    claimedAt: ms("claimed_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique("support_scheduled_replies_ticket_author").on(t.ticketId, t.authorId),
+    index("support_scheduled_replies_due_idx").on(t.state, t.sendAt),
+  ]
+);

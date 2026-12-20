@@ -54,6 +54,7 @@ export default function Screens() {
         { id: "mount-the-screens", title: "Mount the screens" },
         { id: "provider-props", title: "Provider props" },
         { id: "writing-first", title: "Writing first" },
+        { id: "send-later", title: "Send later" },
         { id: "ai", title: "AI" },
         { id: "translations", title: "Translations" },
       ]}
@@ -120,6 +121,25 @@ export default function Screens() {
         product&apos;s signals, for an agent to send, edit or dismiss. See{" "}
         <Link href="/docs/proactive">Proactive and self-serve</Link>.
       </p>
+
+      <H2 id="send-later">Send later</H2>
+      <p>
+        With <code>scheduleReply</code> on the client, the reply box gains a clock button next to Send: Tomorrow at 9:00,
+        Monday at 9:00 (unless tomorrow is Monday), or a date and time of the agent&apos;s choosing. Times are in the
+        browser&apos;s time zone, which the dialog names. Scheduled replies show after the conversation with when they
+        go, and Edit, Send now and Cancel; the inbox marks the ticket &quot;Scheduled&quot; with the time. An agent with a
+        reply scheduled on a ticket edits it rather than scheduling another. <code>createSupportClient</code> has all
+        four methods (<code>send-later.tsx</code> holds the menu, the dialog and the card); leave them off your own client
+        and none of it shows.
+      </p>
+      <Props
+        rows={[
+          { name: "scheduleReply", type: "(input & { sendAt: Date }) => Promise<{ id, sendAt }>", description: "support.scheduleReply with your signed-in agent's id. Takes what reply takes, and sendAt." },
+          { name: "editScheduledReply", type: "({ id, text?, sendAt? }) => Promise<{ id, sendAt }>", description: "support.editScheduledReply. Adds Edit." },
+          { name: "sendScheduledReply", type: "({ id }) => Promise<unknown>", description: "support.sendScheduledReply. Adds Send now." },
+          { name: "cancelScheduledReply", type: "({ id }) => Promise<unknown>", description: "support.cancelScheduledReply. Adds Cancel." },
+        ]}
+      />
 
       <H2 id="ai">AI</H2>
       <p>

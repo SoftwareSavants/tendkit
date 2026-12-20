@@ -1,6 +1,7 @@
 import { answerMailto, draftMailto } from "../address";
 import type { Spike } from "../insights";
 import type { ReplyAddresses, SupportDirectory, SupportNotification } from "../service";
+import { isTimeZone } from "../schedule";
 import { snippet } from "../text";
 import type { Agent, Contact, Message, Suggestion, Ticket } from "../types";
 import { messagesFor, type AlertMessages } from "./messages";
@@ -61,7 +62,7 @@ const FILES_SHOWN = 10;
  * - ticket.customer_replied, message.failed: the assignee, or every agent when nobody (or no
  *   agent with an email) is assigned.
  * - ticket.assigned: the assignee, unless they assigned it to themselves.
- * - ticket.redrafted, reply.not_sent: that agent only, at their email from your directory.
+ * - ticket.redrafted, reply.not_sent, reply.scheduled: that agent only, at their email from your directory.
  *
  * The returned function never throws: an alert that can't be sent is logged, and the other
  * agents still get theirs.
@@ -127,7 +128,7 @@ export function emailAlerts(options: EmailAlertsOptions): (notification: Support
             spikeUrl: (spike) => spikeUrl(inbox, spike),
             date: (value, parts) => new Intl.DateTimeFormat(t.intl, { ...parts, timeZone }).format(new Date(value)),
           });
-          const footer = [...(alert.replyable ? [t.footerReplies] : []), options.teamName?.trim() ? plain(fill(t.footerTeam, { team: options.teamName.trim() })) : t.footerNoTeam];
+          const footer = [...(alert.replyable ? [t.footerReplies, t.footerLater] : []), options.teamName?.trim() ? plain(fill(t.footerTeam, { team: options.teamName.trim() })) : t.footerNoTeam];
           const { html, text } = renderAlert({ messages: t, lang: locale, subject: alert.subject, preview: alert.preview, blocks: alert.blocks, footer });
           const thread = ticketId ? `<ticket-${ticketId.replace(/[^A-Za-z0-9._-]/g, "")}@${domain}>` : null;
           await options.send({
@@ -180,6 +181,7 @@ function recipients(n: SupportNotification, agents: Agent[]): Agent[] {
       return n.assigneeId === n.actorId ? [] : only(n.assigneeId);
     case "ticket.redrafted":
     case "reply.not_sent":
+    case "reply.scheduled":
       return only(n.agentId);
     default:
       return [];
@@ -266,10 +268,33 @@ function compose(n: SupportNotification, c: Compose): Composed {
       return { subject: ticketSubject(n.ticket, t), preview, blocks, replyable: false };
     }
 
+    case "reply.scheduled": {
+      const reply = n.scheduledReply;
+      // In the agent's time zone, the one "send at 9" was read in, named so there's no doubt.
+      const zone = isTimeZone(n.timeZone) ? n.timeZone : "UTC";
+      const when = new Intl.DateTimeFormat(t.intl, {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone: zone,
+        timeZoneName: "short",
+      }).format(new Date(reply.sendAt));
+      const said = fill(t.scheduledFor, { time: { text: when, strong: true } });
+      const text = clip(reply.text, MESSAGE_LIMIT);
+      const blocks: Block[] = [{ type: "eyebrow", text: t.scheduled }, { type: "paragraph", content: said }];
+      if (text.text) blocks.push({ type: "panel", text: text.text });
+      blocks.push({ type: "hint", content: [t.scheduledHint] });
+      blocks.push(open(blocks, t.openTicket, c.ticketUrl(n.ticket.id)));
+      return { subject: ticketSubject(n.ticket, t), preview: plain(said), blocks, replyable: false };
+    }
+
     case "reply.not_sent": {
       const answers = n.via === "answer";
       const unsure = n.reason === "wrong_sender" || n.reason === "unverified";
-      const lead = (unsure ? t.notSentUnsure : t.notSent)[answers ? "answer" : "reply"];
+      const lead = n.via === "scheduled" ? t.notSent.scheduled : (unsure ? t.notSentUnsure : t.notSent)[answers ? "answer" : "reply"];
       const reason = reasonText(n, t);
       const blocks: Block[] = [{ type: "paragraph", content: [{ text: lead, strong: true }, " ", ...reason] }];
       if (n.error?.trim()) blocks.push({ type: "quote", text: snippet(n.error, 300) });
@@ -368,7 +393,13 @@ function reasonText(n: Extract<SupportNotification, { type: "reply.not_sent" }>,
       // Edit and send, and Answer, write above a "-- " line; a reply writes above the quoted alert.
       return n.via === "reply" ? [t.reasons.empty] : fill(t.emptyAboveLine, { line: { text: "--", dir: "ltr" } });
     case "failed":
-      return [n.via === "answer" ? t.failedAnswers : t.reasons.failed];
+      return [n.via === "answer" ? t.failedAnswers : n.via === "scheduled" ? t.scheduledReasons.failed : t.reasons.failed];
+    case "unclear":
+      return n.command?.trim() ? fill(t.unclearTime, { command: { text: snippet(n.command, 100), strong: true, dir: textDirection(n.command) } }) : [t.reasons.unclear];
+    case "customer_wrote":
+    case "already_replied":
+    case "not_sent":
+      return [n.via === "scheduled" ? t.scheduledReasons[n.reason] : t.reasons[n.reason]];
     case "wrong_sender": {
       const from = cleanAddress(n.from ?? "");
       return from ? fill(t.reasons.wrong_sender, { from: { text: snippet(from, 200), strong: true, dir: "ltr" } }) : [t.reasons.not_sent];

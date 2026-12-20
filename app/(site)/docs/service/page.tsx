@@ -67,6 +67,7 @@ export default function Service() {
         { id: "notifications", title: "Notifications" },
         { id: "automatic-replies", title: "Automatic replies" },
         { id: "methods", title: "Methods" },
+        { id: "send-later", title: "Send later" },
         { id: "errors", title: "Errors" },
       ]}
     >
@@ -95,6 +96,7 @@ export default function Service() {
           { name: "replyAll", type: "boolean", default: "true", description: "Replies copy everyone else on the latest email, minus your addresses and your team. Agents can change it per reply." },
           { name: "reopenWindowDays", type: "number", default: "14", description: "A reply within this many days reopens a solved ticket; later replies open a new one that links back." },
           { name: "maxAttachmentBytes", type: "number", default: "25 MB", description: "Larger inbound files are skipped; larger uploads are refused." },
+          { name: "timeZone", type: "string", default: '"UTC"', description: <>The IANA time zone, such as &quot;America/New_York&quot;, that an emailed &quot;send at 9&quot; is read in for agents without a <code>timeZone</code> in your directory. See <a href="#send-later">Send later</a>.</> },
           { name: "ai", type: "supportAi({ model, store, … })", description: <>Optional triage, summaries and suggested replies. See <Link href="/docs/ai">AI</Link>.</> },
           { name: "now", type: "() => Date", description: "For tests." },
           { name: "log", type: "(level, message, data) => void", default: "console", description: "Where warnings and errors go." },
@@ -128,7 +130,8 @@ export default function Service() {
           { name: "message.failed", type: "{ ticket, message }", description: "A reply bounced or couldn't be delivered; message.deliveryError says why." },
           { name: "insights.spike", type: "{ spike }", description: "With AI: many different customers raised one topic in a short window. Sent once per spike. See Insights." },
           { name: "ticket.redrafted", type: "{ ticket, message, contact, suggestion, agentId, replyAddresses }", description: "For agentId only: Copilot drafted again with the answers they emailed from an alert. Nothing was sent to the customer." },
-          { name: "reply.not_sent", type: "{ ticket, agentId, reason, noted, via, error, from }", description: "For agentId only, at their address from your directory, never at from: what was emailed to an alert's address didn't reach the customer. reason says why, including wrong_sender, unverified and expired for mail that couldn't be trusted; from is the address it came from (null for emailed answers handled later); noted is true when their words were kept as an internal note." },
+          { name: "reply.not_sent", type: "{ ticket, agentId, reason, noted, via, error, from, command? }", description: "For agentId only, at their address from your directory, never at from: what was emailed to an alert's address, or a reply they scheduled (via \"scheduled\"), didn't reach the customer. reason says why, including wrong_sender, unverified and expired for mail that couldn't be trusted; from is the address it came from (null for emailed answers handled later and for scheduled replies); noted is true when their words were kept as an internal note; command is the \"send at …\" line when reason is unclear because of it." },
+          { name: "reply.scheduled", type: "{ ticket, agentId, scheduledReply, timeZone }", description: "For agentId only: their email to an alert's address scheduled a reply. scheduledReply.sendAt is when it goes; timeZone is the one the time was read in, to show it." },
         ]}
       />
       <p>
@@ -153,10 +156,11 @@ export default function Service() {
       <Props
         rows={[
           { name: "handleWebhook", type: "(channelId, request) => Response", description: <>For your webhook route. See <Link href="/docs/webhooks">Webhooks</Link>.</> },
-          { name: "runScheduled", type: "() => Promise<summary>", description: "Polls channels, renews subscriptions, fails sends that never finished, removes alert reply addresses older than 90 days (they work for 30). With AI, also retries answers emailed to an alert, sends alerts that waited five minutes for their draft, handles queued messages, the daily knowledge sync and memory review, held Autopilot replies, the spike check, and outreach that is waiting to be drafted or due to send." },
+          { name: "runScheduled", type: "() => Promise<summary>", description: "Polls channels, renews subscriptions, sends scheduled replies that are due, fails sends that never finished, removes alert reply addresses older than 90 days (they work for 30). With AI, also retries answers emailed to an alert, sends alerts that waited five minutes for their draft, handles queued messages, the daily knowledge sync and memory review, held Autopilot replies, the spike check, and outreach that is waiting to be drafted or due to send." },
           { name: "ingest", type: "(channelId, event)", description: "Feed an event directly, for tests or custom transports." },
           { name: "listTickets / getTicket / counts", type: "", description: "What the inbox and ticket screens read. getTicket includes accountFacts from your directory's describeCustomer." },
           { name: "reply / retry / addNote", type: "", description: "Send a reply (status and attachments included), retry a failed one, or add an internal note." },
+          { name: "scheduleReply / editScheduledReply / sendScheduledReply / cancelScheduledReply", type: "", description: <>A reply that waits for a better time. See <a href="#send-later">Send later</a>.</> },
           { name: "startTicket", type: "({ to, text, agentId, channelId?, customerId?, cc?, subject?, attachmentIds? }) => { ticket, message }", description: <>Opens a ticket by writing to a customer first: Waiting on customer, assigned to the agent, sent like a reply. <code>to</code> is <code>{"{ contactId }"}</code> or <code>{"{ address, name? }"}</code>. See <Link href="/docs/proactive#start-a-conversation">Start a conversation</Link>.</> },
           { name: "listChannels", type: "() => { id, kind, address, identityKind, capabilities, startBlockedReason, default }[]", description: <>Your channels, with whether your team can write first on each (<code>startBlockedReason</code> is null, &quot;needs_template&quot; or &quot;not_supported&quot;) and which one a new conversation uses by default.</> },
           { name: "listContacts", type: "({ customerId?, search?, limit? }) => { id, name, identities, customer }[]", description: "A customer's people, or the people matching a search: who a new conversation can go to. Blocked people are left out. Empty without a customer or a search; limit defaults to 20, at most 50." },
@@ -170,6 +174,40 @@ export default function Service() {
           { name: "ai.*", type: "", description: <>Only when <code>ai</code> is configured. See <Link href="/docs/ai#methods">AI</Link>.</> },
         ]}
       />
+
+      <H2 id="send-later">Send later</H2>
+      <p>
+        An agent can schedule a reply instead of sending it. <code>scheduleReply</code> takes what <code>reply</code>{" "}
+        takes (<code>ticketId</code>, <code>agentId</code>, <code>text</code>, <code>attachmentIds</code>,{" "}
+        <code>status</code>, <code>cc</code>, <code>suggestionId</code>) and <code>sendAt</code>, a <code>Date</code>{" "}
+        in the future and at most 30 days ahead. It is checked as a reply would be now, and refused if the
+        channel&apos;s reply window closes before <code>sendAt</code>. Each agent has at most one scheduled reply per
+        ticket; a second is refused, so edit the first.
+      </p>
+      <p>
+        <code>runScheduled</code> sends what is due through <code>reply</code>, so signatures, copies, attachments,
+        delivery tracking and Autopilot behave as for any reply, and it goes as its author&apos;s. Each reply is claimed
+        before it&apos;s sent, so two runs that overlap never both send it. At its time it is not sent, but kept as the
+        author&apos;s internal note, when the customer wrote, or someone else replied, after it was scheduled or last
+        edited, or when the inbox refuses it (the channel is gone, the ticket was marked as spam). The author gets{" "}
+        <code>reply.not_sent</code> with <code>via: &quot;scheduled&quot;</code>. When the channel doesn&apos;t take
+        it, it is on the ticket marked failed, to retry, and the author is told the same way.
+      </p>
+      <Props
+        rows={[
+          { name: "scheduleReply", type: "({ ticketId, agentId, text, sendAt, attachmentIds?, status?, cc?, suggestionId? }) => ScheduledReply", description: "Keeps the reply until sendAt. A reply Autopilot was holding on the ticket no longer goes." },
+          { name: "editScheduledReply", type: "({ id, agentId, text?, sendAt?, attachmentIds?, status?, cc? }) => ScheduledReply", description: "Any agent may. It stays its author's. What was written on the ticket before the edit no longer holds it back." },
+          { name: "sendScheduledReply", type: "({ id, agentId }) => { message, ticket }", description: "Sends it now, as its author's, without the checks above: the agent is looking at the ticket." },
+          { name: "cancelScheduledReply", type: "({ id, agentId })", description: "Removes it. Its text is gone." },
+        ]}
+      />
+      <p>
+        <code>getTicket</code> returns them as <code>scheduledReplies</code>, soonest first, each with its{" "}
+        <code>author</code> and <code>attachments</code>, and <code>listTickets</code> gives each ticket{" "}
+        <code>scheduledAt</code>, so others can see it is answered. While a run sends one its <code>state</code> is{" "}
+        <code>&quot;sending&quot;</code>, and it can&apos;t be changed. Agents can also schedule from the alert email:
+        see <a href="/docs/email#send-later">Send later by email</a>.
+      </p>
 
       <H2 id="errors">Errors</H2>
       <p>

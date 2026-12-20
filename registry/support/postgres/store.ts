@@ -11,6 +11,7 @@ import {
   isNotNull,
   isNull,
   lt,
+  lte,
   ne,
   or,
   sql,
@@ -18,7 +19,7 @@ import {
 } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { SupportStore, TicketCounts } from "../store";
-import type { AgentToken, Attachment, Contact, Identity, Message, Ticket, TicketEvent } from "../types";
+import type { AgentToken, Attachment, Contact, Identity, Message, ScheduledReply, Ticket, TicketEvent } from "../types";
 import {
   supportAgentTokens,
   supportAttachments,
@@ -28,6 +29,7 @@ import {
   supportEvents,
   supportMessages,
   supportReads,
+  supportScheduledReplies,
   supportTickets,
 } from "./schema";
 import { periodBreakdown, periodTotals } from "./stats";
@@ -432,8 +434,89 @@ export function createPostgresStore(db: Db): SupportStore {
         .limit(limit);
       return rows.map((row) => ({ ...row, purpose: row.purpose as AgentToken["purpose"] }));
     },
+
+    async insertScheduledReply(input) {
+      const [row] = await db
+        .insert(supportScheduledReplies)
+        .values({ ...input, updatedAt: input.createdAt })
+        .onConflictDoNothing({ target: [supportScheduledReplies.ticketId, supportScheduledReplies.authorId] })
+        .returning();
+      return row ? toScheduledReply(row) : null;
+    },
+
+    async getScheduledReply(id) {
+      const [row] = await db.select().from(supportScheduledReplies).where(eq(supportScheduledReplies.id, id)).limit(1);
+      return row ? toScheduledReply(row) : null;
+    },
+
+    async listScheduledReplies(ticketIds) {
+      if (!ticketIds.length) return [];
+      const rows = await db
+        .select()
+        .from(supportScheduledReplies)
+        .where(inArray(supportScheduledReplies.ticketId, ticketIds))
+        .orderBy(asc(supportScheduledReplies.sendAt));
+      return rows.map(toScheduledReply);
+    },
+
+    async updateScheduledReply(id, patch, at) {
+      const [row] = await db
+        .update(supportScheduledReplies)
+        .set({ ...patch, updatedAt: at })
+        .where(and(eq(supportScheduledReplies.id, id), eq(supportScheduledReplies.state, "scheduled")))
+        .returning();
+      return row ? toScheduledReply(row) : null;
+    },
+
+    async claimScheduledReply(id, at) {
+      const [row] = await db
+        .update(supportScheduledReplies)
+        .set({ state: "sending", claimedAt: at })
+        .where(and(eq(supportScheduledReplies.id, id), eq(supportScheduledReplies.state, "scheduled")))
+        .returning();
+      return row ? toScheduledReply(row) : null;
+    },
+
+    async releaseScheduledReply(id) {
+      await db
+        .update(supportScheduledReplies)
+        .set({ state: "scheduled", claimedAt: null })
+        .where(and(eq(supportScheduledReplies.id, id), eq(supportScheduledReplies.state, "sending")));
+    },
+
+    async deleteScheduledReply(id, state) {
+      const rows = await db
+        .delete(supportScheduledReplies)
+        .where(and(eq(supportScheduledReplies.id, id), state ? eq(supportScheduledReplies.state, state) : undefined))
+        .returning({ id: supportScheduledReplies.id });
+      return rows.length > 0;
+    },
+
+    async listDueScheduledReplies({ due, staleBefore, limit }) {
+      const rows = await db
+        .select()
+        .from(supportScheduledReplies)
+        .where(
+          or(
+            and(eq(supportScheduledReplies.state, "scheduled"), lte(supportScheduledReplies.sendAt, due)),
+            and(eq(supportScheduledReplies.state, "sending"), lt(supportScheduledReplies.claimedAt, staleBefore))
+          )
+        )
+        .orderBy(asc(supportScheduledReplies.sendAt))
+        .limit(limit);
+      return rows.map(toScheduledReply);
+    },
   };
   return store;
+}
+
+function toScheduledReply(row: typeof supportScheduledReplies.$inferSelect): ScheduledReply {
+  return {
+    ...row,
+    status: row.status as ScheduledReply["status"],
+    state: row.state as ScheduledReply["state"],
+    cc: row.cc ?? null,
+  };
 }
 
 function ticketFilters(query: Parameters<SupportStore["listTickets"]>[0]): (SQL | undefined)[] {

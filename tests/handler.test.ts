@@ -360,6 +360,55 @@ describe("requests and errors", () => {
   });
 });
 
+describe("send later over the route", () => {
+  it("schedules, lists, edits, sends and cancels as the signed-in agent, with dates as ISO strings", async () => {
+    const t = await setup({ acknowledgement: undefined });
+    const app = mount(t.support);
+    const ticketId = await receive(t);
+    t.advance(HOUR);
+    const daniel = app.inbox("agent_a");
+    const priya = app.inbox("agent_k");
+
+    // Naming Priya as the author changes nothing: Daniel is signed in.
+    const scheduled = await read(
+      await app.handler(call("agent/scheduleReply", { ticketId, text: "Hi Emma, it left on Monday.", sendAt: "2026-11-04T09:00:00+01:00", agentId: "agent_k", authorId: "agent_k" }))
+    );
+    expect(scheduled).toEqual({ status: 200, body: { id: expect.any(String), sendAt: "2026-11-04T08:00:00.000Z" } });
+    const { id } = scheduled.body;
+    expect((await daniel.listTickets({ status: "open", page: 1, pageSize: 25 })).items[0]).toMatchObject({ id: ticketId, scheduledAt: "2026-11-04T08:00:00.000Z" });
+    expect((await priya.getTicket(ticketId)).scheduledReplies).toEqual([
+      expect.objectContaining({ id, authorId: "agent_a", author: expect.objectContaining({ name: "Daniel Kim" }), sendAt: "2026-11-04T08:00:00.000Z", state: "scheduled" }),
+    ]);
+
+    // Priya edits it and sends it now: it goes as Daniel's.
+    expect(await priya.editScheduledReply!({ id, text: "Hi Emma, it left on Monday and arrives Thursday.", sendAt: new Date("2026-11-04T10:00:00Z") })).toEqual({
+      id,
+      sendAt: "2026-11-04T10:00:00.000Z",
+    });
+    expect(await priya.sendScheduledReply!({ id })).toEqual({ id: expect.any(String), deliveryStatus: "sent" });
+    expect(t.email.sent.at(-1)!.text).toBe("Hi Emma, it left on Monday and arrives Thursday.\n\nDaniel");
+    await expect(priya.cancelScheduledReply!({ id })).rejects.toMatchObject({ status: 404, message: "This scheduled reply was sent or cancelled." });
+
+    const next = await priya.scheduleReply!({ ticketId, text: "Anything else?", attachmentIds: [], status: "waiting", sendAt: new Date("2026-11-05T09:00:00Z") });
+    expect((await priya.getTicket(ticketId)).scheduledReplies).toMatchObject([{ id: next.id, authorId: "agent_k" }]);
+    expect(await daniel.cancelScheduledReply!({ id: next.id })).toEqual({ ok: true });
+    expect((await daniel.getTicket(ticketId)).scheduledReplies).toEqual([]);
+
+    const refused: [string, unknown, string][] = [
+      ["agent/scheduleReply", { ticketId, text: "Later." }, 'Missing "sendAt".'],
+      ["agent/scheduleReply", { ticketId, text: "Later.", sendAt: "tomorrow at 9" }, '"sendAt" must be an ISO 8601 date, such as 2026-11-03T09:00:00Z.'],
+      ["agent/scheduleReply", { ticketId, text: "Later.", sendAt: "2026-11-04T09:00:00Z", status: "spam" }, '"status" must be one of "open", "waiting", "solved".'],
+      ["agent/scheduleReply", { ticketId, text: "Later.", sendAt: "2026-11-03T08:00:00Z" }, "Choose a time in the future."],
+      ["agent/editScheduledReply", { id: "42", text: "Later." }, '"id" must be a UUID.'],
+      ["agent/editScheduledReply", { id: next.id, sendAt: 1_793_000_000_000 }, '"sendAt" must be an ISO 8601 date, such as 2026-11-03T09:00:00Z.'],
+      ["agent/sendScheduledReply", {}, 'Missing "id".'],
+    ];
+    for (const [path, body, message] of refused) {
+      expect(await read(await app.handler(call(path, body))), path).toEqual({ status: 400, body: { error: { code: "invalid", message } } });
+    }
+  });
+});
+
 describe("downloads from diskStorage", () => {
   let directory: string;
   beforeEach(() => {

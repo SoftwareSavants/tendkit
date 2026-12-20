@@ -42,6 +42,7 @@ export default function Email() {
         { id: "copies", title: "Copies" },
         { id: "team-email", title: "Email from your team" },
         { id: "reply-from-the-alert", title: "Reply from the alert" },
+        { id: "send-later", title: "Send later by email" },
         { id: "what-the-ticket-shows", title: "What the ticket shows" },
         { id: "automatic-mail", title: "Automatic mail" },
         { id: "authentication", title: "Sender authentication" },
@@ -192,6 +193,47 @@ export default function Email() {
       <p>
         Apply <code>0010_reply_by_email</code>, and with Copilot <code>0011_alerts</code>. With Copilot drafting on arrival
         and <code>defer</code>, the alert waits for the draft, five minutes at most, so it can carry it.
+      </p>
+
+      <H2 id="send-later">Send later by email</H2>
+      <p>
+        A reply to the alert, or an Edit and send, whose first line is a time schedules the rest of the email instead
+        of sending it (see <Link href="/docs/service#send-later">Send later</Link>). On its own, the line schedules the
+        suggested reply as it is.
+      </p>
+      <Code
+        title="The agent's reply"
+        code={`send tomorrow at 9
+
+Hi Emma, your payout left on Monday and reaches your bank by Thursday.`}
+      />
+      <ul>
+        <li>
+          <strong>English:</strong> &quot;send at 9&quot;, &quot;send at 9:30&quot;, &quot;send at 2pm&quot;, &quot;send
+          tomorrow&quot;, &quot;send tomorrow at 14:00&quot;, &quot;send monday 9am&quot;, &quot;send today at 17:00&quot;.
+        </li>
+        <li>
+          <strong>French:</strong> &quot;envoyer à 9h&quot;, &quot;envoyer demain à 9h30&quot;, &quot;envoyer lundi
+          14h&quot;.
+        </li>
+        <li>
+          <strong>Arabic:</strong> &quot;أرسل الساعة 9&quot;, &quot;أرسل غدا الساعة 9&quot;, &quot;أرسل يوم الاثنين الساعة 9
+          صباحا&quot;, with Arabic or Latin digits.
+        </li>
+      </ul>
+      <p>
+        Times use a 24-hour clock unless they say am or pm (or صباحا, مساء), in the agent&apos;s <code>timeZone</code>{" "}
+        from your directory, else <code>createSupport</code>&apos;s <code>timeZone</code>, else UTC. A day without a time
+        means 9:00. A time that has passed today means tomorrow. Across a daylight saving change the clock time is kept,
+        and a time the clocks skip moves on by the hour skipped.
+      </p>
+      <p>
+        The agent gets <code>reply.scheduled</code> saying when it goes, and it replaces a reply they had scheduled on
+        the ticket. A line that names a day or time but can&apos;t be read for sure schedules nothing:
+        anything else on it (&quot;send tomorrow at 9 please&quot;), a time that doesn&apos;t exist, today at a time that
+        has passed, or today&apos;s weekday (&quot;send monday&quot; on a Monday). Their words are kept as their note,
+        and <code>reply.not_sent</code> says <code>unclear</code>, with the line as <code>command</code>. The checks of a
+        reply sent now apply first: a reply that would cross another isn&apos;t scheduled.
       </p>
 
       <H2 id="what-the-ticket-shows">What the ticket shows</H2>

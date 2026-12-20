@@ -14,6 +14,7 @@ import { DraftBar, DraftQuestions, RefineRow, foreignLanguage, type RefineAction
 import { ProposedActions, undecidedActions } from "./actions";
 import { HeldReply, useAutopilotReason } from "./autopilot";
 import { VoiceButton, VoicePanel, useVoice, useVoiceEngine, type VoiceIntent } from "./voice";
+import { SendLaterMenu } from "./send-later";
 
 type Mode = "reply" | "note";
 
@@ -80,8 +81,10 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
   const applied = Boolean(draft && draftId === draft.id && text.trim());
   // What the suggested reply assumes was done and nobody has approved or skipped yet.
   const undecided = applied && ai?.runAction ? undecidedActions(draft?.actions) : [];
-  /** Set when the agent pressed Send with those still open: how they wanted it sent. */
-  const [confirming, setConfirming] = useState<{ status: "waiting" | "solved" } | null>(null);
+  /** Set when the agent pressed Send with those still open: how they wanted it sent, and when. */
+  const [confirming, setConfirming] = useState<{ status: "waiting" | "solved"; sendAt?: Date } | null>(null);
+  // Send later, when the client can schedule and this agent has no reply waiting on the ticket already.
+  const canSchedule = Boolean(client.scheduleReply) && !detail.scheduledReplies?.some((r) => r.authorId === viewerId);
   const lastMessage = detail.timeline.filter((e) => e.type === "message" && e.message.kind !== "note" && !e.message.auto).at(-1);
   const canSuggest = Boolean(ai && !blocked && !suggestion && lastMessage?.type === "message" && lastMessage.message.kind === "inbound");
 
@@ -263,18 +266,18 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
   }, [canSpeak]);
 
   const send = useMutation({
-    mutationFn: (status: "waiting" | "solved" | null) => {
+    mutationFn: ({ status, sendAt }: { status: "waiting" | "solved" | null; sendAt?: Date }) => {
       const attachmentIds = files.map((f) => f.id);
-      return mode === "note"
-        ? client.addNote({ ticketId, text, attachmentIds })
-        : client.reply({
-            ticketId,
-            text,
-            attachmentIds,
-            status: status ?? "waiting",
-            ...(ccEdit ? { cc: ccEdit } : {}),
-            ...(applied && draft ? { suggestionId: draft.id } : {}),
-          });
+      if (mode === "note") return client.addNote({ ticketId, text, attachmentIds });
+      const input = {
+        ticketId,
+        text,
+        attachmentIds,
+        status: status ?? "waiting",
+        ...(ccEdit ? { cc: ccEdit } : {}),
+        ...(applied && draft ? { suggestionId: draft.id } : {}),
+      };
+      return sendAt && client.scheduleReply ? client.scheduleReply({ ...input, sendAt }) : client.reply(input);
     },
     onSuccess: () => {
       setText("");
@@ -311,10 +314,10 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
     if (fileInput.current) fileInput.current.value = "";
   };
 
-  /** Sends, unless the reply says something was done that nobody approved: then it asks first. */
-  const trySend = (status: "waiting" | "solved" | null) => {
-    if (mode === "reply" && undecided.length) return setConfirming({ status: status ?? "waiting" });
-    send.mutate(status);
+  /** Sends (or schedules), unless the reply says something was done that nobody approved: then it asks first. */
+  const trySend = (status: "waiting" | "solved" | null, sendAt?: Date) => {
+    if (mode === "reply" && undecided.length) return setConfirming({ status: status ?? "waiting", sendAt });
+    send.mutate({ status, sendAt });
   };
   const tooLong = maxLength !== null && text.length > maxLength;
   const canSend = text.trim().length > 0 && !tooLong && uploading === 0 && !send.isPending && busy === null && !voiceOn && (mode === "note" || !blocked);
@@ -489,7 +492,7 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
                 <Button type="button" size="sm" variant="ghost" className="h-7" onClick={() => setConfirming(null)}>
                   {t("ai.actions.review")}
                 </Button>
-                <Button type="button" size="sm" variant="outline" className="h-7" disabled={!canSend} onClick={() => send.mutate(confirming.status)}>
+                <Button type="button" size="sm" variant="outline" className="h-7" disabled={!canSend} onClick={() => send.mutate(confirming)}>
                   {send.isPending && <Loader2 className="size-3.5 animate-spin" />}
                   {t("ai.actions.sendAnyway")}
                 </Button>
@@ -551,13 +554,14 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
                   <Button type="button" variant="outline" size="sm" disabled={!canSend} onClick={() => trySend("solved")}>
                     {t("composer.sendAndSolve")}
                   </Button>
+                  {canSchedule && <SendLaterMenu disabled={!canSend} onSchedule={(sendAt) => trySend("waiting", sendAt)} />}
                   <Button type="button" size="sm" disabled={!canSend} onClick={() => trySend("waiting")}>
                     {send.isPending && <Loader2 className="size-4 animate-spin" />}
                     {t("composer.send")}
                   </Button>
                 </>
               ) : (
-                <Button type="button" size="sm" disabled={!canSend} onClick={() => send.mutate(null)}>
+                <Button type="button" size="sm" disabled={!canSend} onClick={() => send.mutate({ status: null })}>
                   {send.isPending && <Loader2 className="size-4 animate-spin" />}
                   {t("composer.addNote")}
                 </Button>

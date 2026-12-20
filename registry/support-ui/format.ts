@@ -53,6 +53,24 @@ export function formatTimestamp(value: DateLike, locale: string) {
   });
 }
 
+/** "Mon 09:00" within the coming week, "Mon, Nov 16, 09:00" after: when a scheduled reply goes, in the browser's time zone. */
+export function formatSendAt(value: DateLike, locale: string, now = new Date()) {
+  const date = toDate(value);
+  const soon = date.getTime() - now.getTime() < 6 * DAY;
+  return date.toLocaleString(intlLocale(locale), {
+    weekday: "short",
+    ...(soon ? {} : { day: "numeric", month: "short" }),
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+/** The browser's time zone, such as "Europe/Paris": the one times are picked and shown in. */
+export function localTimeZone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
 /** How urgent a wait is against the response target: amber from 75%, red past it. */
 export function waitLevel(since: DateLike, targetMinutes: number, now = Date.now()): "normal" | "soon" | "late" {
   const ratio = (now - toDate(since).getTime()) / (targetMinutes * MINUTE);

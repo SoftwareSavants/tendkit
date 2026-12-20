@@ -34,6 +34,7 @@ import {
 import type { SupportStore, TicketQuery } from "./store";
 import { DAY_MS, dayCount, daySeries, previousPeriod, type Spike, type SupportStats } from "./insights";
 import type { AskResult, SignalInput, SignalResult } from "./proactive";
+import { SCHEDULE_HORIZON_DAYS, isTimeZone, parseSendLater } from "./schedule";
 import type {
   AccountFact,
   Address,
@@ -47,6 +48,7 @@ import type {
   DeliveryStatus,
   Identity,
   Message,
+  ScheduledReply,
   Suggestion,
   SuggestionView,
   Ticket,
@@ -251,6 +253,9 @@ export type NotSentReason =
   | "unverified"
   | "expired";
 
+/** How a reply that didn't go out was sent: to one of an alert's addresses, or scheduled (`scheduleReply`). */
+export type NotSentVia = AgentTokenPurpose | "scheduled";
+
 /** Mints an alert's reply addresses for one agent. Null when no email channel has a `replyAddress`, or the agent has no email. */
 export type ReplyAddressesFor = (agentId: string) => Promise<ReplyAddresses | null>;
 
@@ -272,9 +277,11 @@ export type SupportNotification =
   | { type: "ticket.redrafted"; ticket: Ticket; message: Message; contact: Contact; suggestion: Suggestion; agentId: string; replyAddresses: ReplyAddressesFor }
   /**
    * For `agentId` only, at their address from your directory (never `from`): what was emailed to
-   * one of their alert's addresses didn't reach the customer. `noted`: the text was saved on the
-   * ticket as their internal note. `via`: which address. `from`: the address it came from, when
-   * the email is at hand (null for answers handled later).
+   * one of their alert's addresses, or the reply they scheduled, didn't reach the customer.
+   * `noted`: the text was saved on the ticket as their internal note. `via`: which address, or
+   * "scheduled" for a scheduled reply (it held back because of `reason`, at its time). `from`: the
+   * address it came from, when the email is at hand (null for answers handled later and for
+   * scheduled replies). `command`: with "unclear", the "send at …" line that couldn't be read.
    */
   | {
       type: "reply.not_sent";
@@ -282,10 +289,16 @@ export type SupportNotification =
       agentId: string;
       reason: NotSentReason;
       noted: boolean;
-      via: AgentTokenPurpose;
+      via: NotSentVia;
       error: string | null;
       from: string | null;
-    };
+      command?: string | null;
+    }
+  /**
+   * For `agentId` only: their email to an alert's address scheduled a reply ("send tomorrow at 9").
+   * `timeZone`: the agent's, which the time was read in.
+   */
+  | { type: "reply.scheduled"; ticket: Ticket; agentId: string; scheduledReply: ScheduledReply; timeZone: string };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyAiPlugin = SupportAiPlugin<any>;
@@ -339,6 +352,11 @@ export type SupportOptions<Ai extends AnyAiPlugin | undefined = AnyAiPlugin | un
   /** Days after solving during which a customer reply reopens the ticket. Later replies start a new one. */
   reopenWindowDays?: number;
   maxAttachmentBytes?: number;
+  /**
+   * The time zone "send at 9" and "send tomorrow" are read in, for agents without a `timeZone` in
+   * your directory. IANA, such as "America/New_York". Default "UTC".
+   */
+  timeZone?: string;
   /** Copilot: `supportAi({ model, store, … })` from `ai.ts`. Leave it out and nothing changes. */
   ai?: Ai;
   now?: () => Date;
@@ -357,6 +375,14 @@ export type TicketListItem = Ticket & {
   summary: string | null;
   /** Copilot drafted a reply that nobody has used or discarded yet. */
   draftReady: boolean;
+  /** When the soonest reply scheduled on it goes out, or null: someone has answered already. */
+  scheduledAt: Date | null;
+};
+
+/** A scheduled reply, with who wrote it and its files, as the ticket shows it. */
+export type ScheduledReplyView = ScheduledReply & {
+  author: Agent | null;
+  attachments: Pick<Attachment, "id" | "filename" | "contentType" | "size">[];
 };
 
 export type TimelineEntry =
@@ -380,6 +406,8 @@ export type TicketDetail = {
   /** Copilot, when configured: what it understood, and its latest pending suggestion. */
   insight: TicketInsight | null;
   suggestion: SuggestionView | null;
+  /** Replies scheduled to go out later, soonest first. They come after everything on the timeline. */
+  scheduledReplies: ScheduledReplyView[];
 };
 
 export type PortalTicket = Pick<
@@ -404,6 +432,8 @@ const AGENT_TOKEN_KEEP_DAYS = 90;
 /** Answers emailed to an alert: tries at drafting again with them, and how long one may take before the next. */
 const ANSWER_ATTEMPTS = 3;
 const ANSWER_RETRY_MS = 2 * 60_000;
+/** A scheduled reply claimed this long ago whose send never finished: checked, then sent or let go. */
+const SCHEDULED_STALE_MS = 10 * 60_000;
 /** Subjects out-of-office replies give themselves. */
 const AUTOMATIC_SUBJECT = /^(?:automatic reply|auto[- ]?reply|out of (?:the )?office|réponse automatique|absent\b|abwesenheitsnotiz|respuesta automática|رد تلقائي)/i;
 const DELIVERY_ORDER: Record<DeliveryStatus, number> = { queued: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
@@ -427,6 +457,8 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
   const maxAttachmentBytes = options.maxAttachmentBytes ?? 25 * 1024 * 1024;
   const log = options.log ?? ((level, message, data) => console[level](`[support] ${message}`, data ?? ""));
   const channels = new Map(options.channels.map((c) => [c.id, c]));
+  const timeZone = options.timeZone ?? "UTC";
+  if (!isTimeZone(timeZone)) throw new Error(`createSupport: "${timeZone}" isn't a time zone. Use one such as "America/New_York".`);
 
   const channel = (id: string) => channels.get(id) ?? null;
   const ownAddresses = new Set(
@@ -1175,7 +1207,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
             : null;
     if (!(await store.claimAgentToken(token, msg.providerMessageId))) return { result: "duplicate" as const };
     try {
-      if (!problem) return await handleAgentEmail(msg, row);
+      if (!problem) return await handleAgentEmail(msg, row, agent);
       log("warn", "an email to an alert's address was dropped", { reason: problem, ticketId: row.ticketId });
       const ticket = await store.getTicket(row.ticketId);
       if (!ticket) return { result: "ignored" as const, reason: "agent_email" };
@@ -1187,12 +1219,12 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     }
   }
 
-  async function handleAgentEmail(msg: InboundMessage, row: AgentToken) {
+  async function handleAgentEmail(msg: InboundMessage, row: AgentToken, agent: Agent) {
     const ticket = await store.getTicket(row.ticketId);
     if (!ticket) return { result: "ignored" as const, reason: "agent_email" };
     const from = msg.from.address;
-    const held = (reason: NotSentReason, note: { text: string; attachmentIds?: string[] } | null, error: string | null = null) =>
-      notSent(ticket, row, reason, note, { error, from });
+    const held = (reason: NotSentReason, note: { text: string; attachmentIds?: string[] } | null, error: string | null = null, command: string | null = null) =>
+      notSent(ticket, row, reason, note, { error, from, command });
     const full = (msg.text?.trim() ? msg.text : msg.html ? htmlToText(msg.html) : "").trim();
     // A reply quotes the alert: only what's above the quote is the agent's, and never the quote
     // itself. The links' emails end with a "-- " line: only what's above it is.
@@ -1201,6 +1233,11 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     if (row.purpose === "answer") return answerFromEmail(ticket, row, written, from);
 
     const lines = written.split("\n").map((line) => line.trim()).filter(Boolean);
+    // "send tomorrow at 9" on the first line: the rest goes out then, or the suggested reply when there's no rest.
+    const zone = agentTimeZone(agent);
+    const schedule = lines.length ? parseSendLater(lines[0]!, { now: now(), timeZone: zone }) : null;
+    if (schedule && "unclear" in schedule) return held("unclear", { text: written }, null, lines[0]!);
+    if (schedule) return scheduleFromEmail(msg, ticket, row, { sendAt: schedule.sendAt, timeZone: zone, rest: written.slice(written.indexOf(lines[0]!) + lines[0]!.length).trim() });
     const command = lines.length === 1 && isSendCommand(lines[0]!);
     // "Send" and then more: their signature, or a reply that starts with the word. Neither is sent.
     if (row.purpose === "reply" && !command && lines.length > 1 && isSendCommand(lines[0]!)) return held("unclear", { text: written });
@@ -1242,6 +1279,45 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     } catch (error) {
       if (!(error instanceof SupportError)) throw error;
       return held("not_sent", own === null ? null : { text: own, attachmentIds }, error.message);
+    }
+  }
+
+  /**
+   * An email to an alert's address that starts with "send at …": the rest of it (or with nothing
+   * else, the suggested reply the alert showed) is scheduled, after the same checks as sending it
+   * now, and the agent is told when it goes. It replaces a reply they had scheduled on the ticket.
+   */
+  async function scheduleFromEmail(msg: InboundMessage, ticket: Ticket, row: AgentToken, when: { sendAt: Date; timeZone: string; rest: string }) {
+    const from = msg.from.address;
+    const own = when.rest || null;
+    let text = own ?? "";
+    let suggestionId = row.purpose === "draft" ? row.suggestionId : null;
+    if (!own) {
+      if (row.purpose === "draft") return notSent(ticket, row, "empty", null, { from });
+      const shown = row.suggestionId && ai ? await ai.suggestion(row.suggestionId) : null;
+      if (!shown || shown.ticketId !== ticket.id || shown.status !== "pending" || shown.kind !== "draft" || !shown.text?.trim()) {
+        return notSent(ticket, row, "no_draft", null, { from });
+      }
+      text = shown.text;
+      suggestionId = shown.id;
+    }
+    const keptAsNote = async (reason: NotSentReason, error: string | null = null, attachmentIds?: string[]) =>
+      notSent(ticket, row, reason, own === null ? null : { text: own, attachmentIds: attachmentIds ?? (await keepAgentFiles(ticket.id, row.agentId, msg).catch(() => [])) }, { error, from });
+    const later = laterActivity(await store.listMessages(ticket.id, { includeNotes: false }), row);
+    if (later) return keptAsNote(later);
+    if (row.purpose === "draft" && row.suggestionId && ai) {
+      const shown = await ai.suggestion(row.suggestionId);
+      if (shown?.status === "used" || shown?.status === "edited") return keptAsNote("draft_sent");
+    }
+    let attachmentIds: string[] = [];
+    try {
+      if (own !== null) attachmentIds = await keepAgentFiles(ticket.id, row.agentId, msg);
+      const scheduled = await scheduleReply({ ticketId: ticket.id, agentId: row.agentId, text, attachmentIds, suggestionId, sendAt: when.sendAt, replace: true });
+      await safeNotify({ type: "reply.scheduled", ticket, agentId: row.agentId, scheduledReply: scheduled, timeZone: when.timeZone });
+      return { result: "scheduled" as const, ticketId: ticket.id, sendAt: scheduled.sendAt };
+    } catch (error) {
+      if (!(error instanceof SupportError)) throw error;
+      return keptAsNote("not_sent", error.message, attachmentIds);
     }
   }
 
@@ -1315,7 +1391,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     row: AgentToken,
     reason: NotSentReason,
     note: { text: string; attachmentIds?: string[] } | null,
-    { error = null, from = null }: { error?: string | null; from?: string | null } = {}
+    { error = null, from = null, command = null }: { error?: string | null; from?: string | null; command?: string | null } = {}
   ) {
     let noted = false;
     if (note?.text.trim()) {
@@ -1327,7 +1403,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       }
     }
     log("info", "an email reply wasn't sent", { ticketId: ticket.id, reason });
-    await safeNotify({ type: "reply.not_sent", ticket, agentId: row.agentId, reason, noted, via: row.purpose, error, from });
+    await safeNotify({ type: "reply.not_sent", ticket, agentId: row.agentId, reason, noted, via: row.purpose, error, from, ...(command ? { command } : {}) });
     return { result: "not_sent" as const, reason, ticketId: ticket.id };
   }
 
@@ -1601,16 +1677,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     const recipients = recipientsFor(await store.listMessages(ticket.id, { includeNotes: false }), ch, contact, team);
     const to = recipients.to;
     if (!to) throw new SupportError("invalid", "This customer has no address on this channel.");
-    let cc = recipients.cc;
-    if (input.cc && ch.kind === "email") {
-      const invalid = input.cc.find((a) => !EMAIL.test(a.address.trim()));
-      if (invalid) throw new SupportError("invalid", `${invalid.address} isn't a valid email address.`);
-      if (input.cc.length > 20) throw new SupportError("invalid", "Copy at most 20 people.");
-      cc = dedupeAddresses(
-        input.cc.map((a) => ({ address: a.address.trim(), name: a.name ?? null })).filter((a) => !isOwnAddress(a.address)),
-        [to.address]
-      );
-    }
+    const cc = input.cc && ch.kind === "email" ? dedupeAddresses(copyList(input.cc), [to.address]) : recipients.cc;
 
     const attachments = await loadUploads(ticket.id, input.attachmentIds ?? [], ch);
     const agents = await agentsById();
@@ -1675,6 +1742,260 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       }
     }
     return { message, ticket: updated };
+  }
+
+  /** Who to copy on a reply, as an agent wrote it: checked, trimmed, without your own addresses. */
+  function copyList(cc: Address[]): Address[] {
+    const invalid = cc.find((a) => !EMAIL.test(a.address.trim()));
+    if (invalid) throw new SupportError("invalid", `${invalid.address} isn't a valid email address.`);
+    if (cc.length > 20) throw new SupportError("invalid", "Copy at most 20 people.");
+    return dedupeAddresses(cc.map((a) => ({ address: a.address.trim(), name: a.name ?? null })).filter((a) => !isOwnAddress(a.address)));
+  }
+
+  // ------------------------------------------------------- scheduled replies
+
+  /** The time zone an agent's "send at 9" is read in: theirs from the directory, else `timeZone`. */
+  function agentTimeZone(agent: Agent | null | undefined) {
+    return isTimeZone(agent?.timeZone) ? agent.timeZone : timeZone;
+  }
+
+  /**
+   * What `scheduleReply` and `editScheduledReply` check before keeping a reply: everything `reply`
+   * would refuse now, and that it can still go out at `sendAt` (in the future, within 30 days,
+   * before the channel's reply window closes).
+   */
+  async function checkScheduled(ticket: Ticket, input: { text: string; attachmentIds: string[]; cc: Address[] | null; sendAt: Date }) {
+    const text = input.text.trim();
+    if (!text) throw new SupportError("invalid", "Write a message first.");
+    const ch = channel(ticket.channelId);
+    if (!ch) throw new SupportError("invalid", "This ticket's channel is no longer configured.");
+    if (ticket.status === "spam") throw new SupportError("invalid", "This ticket is marked as spam.");
+    const at = now();
+    if (!Number.isFinite(input.sendAt.getTime()) || input.sendAt <= at) throw new SupportError("invalid", "Choose a time in the future.");
+    if (input.sendAt.getTime() - at.getTime() > SCHEDULE_HORIZON_DAYS * DAY) {
+      throw new SupportError("invalid", `Choose a time within the next ${SCHEDULE_HORIZON_DAYS} days.`);
+    }
+    const hours = ch.capabilities.replyWindowHours;
+    if (hours !== null && (!ticket.lastInboundAt || input.sendAt.getTime() - ticket.lastInboundAt.getTime() > hours * 3_600_000)) {
+      throw new SupportError("reply_window_closed", `On this channel, replies must go out within ${hours} hours of the customer's last message. Choose an earlier time, or send it now.`);
+    }
+    if (ch.capabilities.maxTextLength && text.length > ch.capabilities.maxTextLength) {
+      throw new SupportError("too_large", `Messages on this channel are limited to ${ch.capabilities.maxTextLength} characters.`);
+    }
+    const contact = await store.getContact(ticket.contactId);
+    if (!contact || !recipientsFor(await store.listMessages(ticket.id, { includeNotes: false }), ch, contact, await teamDirectory()).to) {
+      throw new SupportError("invalid", "This customer has no address on this channel.");
+    }
+    await loadUploads(ticket.id, input.attachmentIds, ch);
+    return { text, cc: input.cc && ch.kind === "email" ? copyList(input.cc) : null };
+  }
+
+  /**
+   * Keeps a reply to send at `sendAt` instead of now. Same inputs as `reply`. It goes out through
+   * `reply` when `runScheduled` runs after that time, as the author's, unless the customer wrote
+   * or someone else replied since it was scheduled or last edited: then it becomes the author's
+   * note, and they're told (`reply.not_sent`, via "scheduled"). Each agent has at most one per
+   * ticket: `replace` swaps theirs for this one, else scheduling a second is refused.
+   */
+  async function scheduleReply(input: {
+    ticketId: string;
+    agentId: string;
+    text: string;
+    attachmentIds?: string[];
+    status?: ReplyStatus;
+    cc?: Address[];
+    suggestionId?: string | null;
+    sendAt: Date;
+    replace?: boolean;
+  }): Promise<ScheduledReply> {
+    if (!input.agentId) throw new SupportError("forbidden", "Scheduling a reply needs to know who is writing.");
+    const ticket = await getTicketOrThrow(input.ticketId);
+    const attachmentIds = [...new Set(input.attachmentIds ?? [])];
+    const checked = await checkScheduled(ticket, { text: input.text, attachmentIds, cc: input.cc ?? null, sendAt: input.sendAt });
+    // The agent stepped in: a reply Autopilot is holding on the ticket no longer goes.
+    if (ai) {
+      try {
+        await ai.replyStarting({ ticketId: ticket.id, suggestionId: input.suggestionId ?? null });
+      } catch (error) {
+        if (error instanceof SupportError) throw error;
+        log("error", "ai: checking for a held reply failed", { ticketId: ticket.id, error: String(error) });
+      }
+    }
+    const row = {
+      ticketId: ticket.id,
+      authorId: input.agentId,
+      text: checked.text,
+      attachmentIds,
+      status: input.status ?? null,
+      cc: checked.cc,
+      suggestionId: input.suggestionId ?? null,
+      sendAt: input.sendAt,
+      createdAt: now(),
+    };
+    const inserted = await store.insertScheduledReply(row);
+    if (inserted) return inserted;
+    const mine = (await store.listScheduledReplies([ticket.id])).find((r) => r.authorId === input.agentId);
+    if (!input.replace || !mine) throw new SupportError("invalid", "You already have a reply scheduled on this ticket. Edit it instead.");
+    if (!(await store.deleteScheduledReply(mine.id, "scheduled"))) throw new SupportError("invalid", "Your reply scheduled on this ticket is being sent.");
+    const again = await store.insertScheduledReply(row);
+    if (!again) throw new SupportError("invalid", "You already have a reply scheduled on this ticket. Edit it instead.");
+    return again;
+  }
+
+  async function getScheduledOrThrow(id: string) {
+    const row = await store.getScheduledReply(id);
+    if (!row) throw new SupportError("not_found", "This scheduled reply was sent or cancelled.");
+    return row;
+  }
+
+  const beingSent = () => new SupportError("invalid", "This reply is being sent, so it can't be changed.");
+
+  /**
+   * Changes a scheduled reply: any agent may, and it still goes out as its author's. What was
+   * written on the ticket before the edit no longer holds it back: whoever edited it has seen it.
+   */
+  async function editScheduledReply(input: {
+    id: string;
+    agentId: string;
+    text?: string;
+    attachmentIds?: string[];
+    status?: ReplyStatus | null;
+    cc?: Address[] | null;
+    sendAt?: Date;
+  }): Promise<ScheduledReply> {
+    const row = await getScheduledOrThrow(input.id);
+    if (row.state !== "scheduled") throw beingSent();
+    const ticket = await getTicketOrThrow(row.ticketId);
+    const next = {
+      text: input.text ?? row.text,
+      attachmentIds: input.attachmentIds ? [...new Set(input.attachmentIds)] : row.attachmentIds,
+      cc: input.cc !== undefined ? input.cc : row.cc,
+      sendAt: input.sendAt ?? row.sendAt,
+    };
+    const checked = await checkScheduled(ticket, next);
+    const updated = await store.updateScheduledReply(
+      row.id,
+      { ...next, text: checked.text, cc: checked.cc, ...(input.status !== undefined ? { status: input.status } : {}) },
+      now()
+    );
+    if (!updated) throw beingSent();
+    return updated;
+  }
+
+  /** Sends a scheduled reply now, as its author's, whoever asks. Nothing holds it back: the agent is looking at the ticket. */
+  async function sendScheduledReply(input: { id: string; agentId: string }) {
+    const row = await getScheduledOrThrow(input.id);
+    const claimed = await store.claimScheduledReply(row.id, now());
+    if (!claimed) throw beingSent();
+    let sent: Awaited<ReturnType<typeof reply>>;
+    try {
+      sent = await replyScheduled(claimed);
+    } catch (error) {
+      // Refused before anything went out: it stays scheduled. Anything else is checked by `runScheduled`.
+      if (error instanceof SupportError) await store.releaseScheduledReply(claimed.id);
+      throw error;
+    }
+    await store.deleteScheduledReply(claimed.id);
+    return sent;
+  }
+
+  /** Cancels a scheduled reply. Its text is gone: copy it first if it's needed. */
+  async function cancelScheduledReply(input: { id: string; agentId: string }) {
+    const row = await getScheduledOrThrow(input.id);
+    if (!(await store.deleteScheduledReply(row.id, "scheduled"))) throw beingSent();
+  }
+
+  const replyScheduled = (row: ScheduledReply) =>
+    reply({
+      ticketId: row.ticketId,
+      agentId: row.authorId,
+      text: row.text,
+      attachmentIds: row.attachmentIds,
+      status: row.status ?? undefined,
+      cc: row.cc ?? undefined,
+      suggestionId: row.suggestionId,
+    });
+
+  /**
+   * Sends the scheduled replies that are due, each once: a run claims a reply before sending it,
+   * so overlapping runs never both send it. A claim whose run stopped is checked after ten
+   * minutes: if its author wrote on the ticket since, it went out; otherwise it's tried again.
+   */
+  async function sendDueReplies() {
+    const counts = { sent: 0, held: 0, failed: 0 };
+    const at = now();
+    const due = await store.listDueScheduledReplies({ due: at, staleBefore: new Date(at.getTime() - SCHEDULED_STALE_MS), limit: 50 });
+    for (const row of due) {
+      try {
+        if (row.state === "sending") {
+          const since = (row.claimedAt ?? row.updatedAt).getTime();
+          const messages = await store.listMessages(row.ticketId, { includeNotes: true });
+          if (messages.some((m) => m.authorId === row.authorId && m.kind !== "inbound" && m.createdAt.getTime() >= since)) {
+            await store.deleteScheduledReply(row.id, "sending");
+            continue;
+          }
+          await store.releaseScheduledReply(row.id);
+          if (row.sendAt > at) continue;
+        }
+        const claimed = await store.claimScheduledReply(row.id, at);
+        if (claimed) counts[await deliverScheduled(claimed)]++;
+      } catch (error) {
+        log("error", "a scheduled reply couldn't be sent", { ticketId: row.ticketId, error: String(error) });
+      }
+    }
+    return counts;
+  }
+
+  /** One claimed scheduled reply, at its time: sent, or held as its author's note when the ticket moved on. */
+  async function deliverScheduled(row: ScheduledReply): Promise<"sent" | "held" | "failed"> {
+    const ticket = await store.getTicket(row.ticketId);
+    if (!ticket) {
+      await store.deleteScheduledReply(row.id);
+      return "held";
+    }
+    // Anything since it was scheduled or edited. A message from the same moment counts: when in doubt, nothing is sent.
+    const since = row.updatedAt.getTime();
+    const later = (await store.listMessages(ticket.id, { includeNotes: false })).filter((m) => !m.auto && m.createdAt.getTime() >= since);
+    const reason: NotSentReason | null =
+      ticket.status === "spam"
+        ? "not_sent"
+        : later.some((m) => m.kind === "inbound")
+          ? "customer_wrote"
+          : later.some((m) => m.kind === "outbound" && m.authorId !== row.authorId)
+            ? "already_replied"
+            : null;
+    if (reason) return holdScheduled(ticket, row, reason, ticket.status === "spam" ? "This ticket is marked as spam." : null);
+    let sent: Awaited<ReturnType<typeof reply>>;
+    try {
+      sent = await replyScheduled(row);
+    } catch (error) {
+      // Not a refusal: it may have gone out. It stays claimed, for the check above.
+      if (!(error instanceof SupportError)) throw error;
+      return holdScheduled(ticket, row, "not_sent", error.message);
+    }
+    await store.deleteScheduledReply(row.id);
+    if (sent.message.deliveryStatus !== "failed") return "sent";
+    // It's on the ticket, marked failed, to retry.
+    await safeNotify({ type: "reply.not_sent", ticket, agentId: row.authorId, reason: "failed", noted: false, via: "scheduled", error: sent.message.deliveryError, from: null });
+    return "failed";
+  }
+
+  /** Keeps a scheduled reply that can't go as its author's note, and tells them why. */
+  async function holdScheduled(ticket: Ticket, row: ScheduledReply, reason: NotSentReason, error: string | null) {
+    let noted = false;
+    for (const attachmentIds of [row.attachmentIds, []]) {
+      try {
+        await addNote({ ticketId: ticket.id, agentId: row.authorId, text: row.text, attachmentIds });
+        noted = true;
+        break;
+      } catch (failure) {
+        log("warn", "a scheduled reply couldn't be kept as a note", { ticketId: ticket.id, error: String(failure) });
+      }
+    }
+    await store.deleteScheduledReply(row.id);
+    log("info", "a scheduled reply wasn't sent", { ticketId: ticket.id, reason });
+    await safeNotify({ type: "reply.not_sent", ticket, agentId: row.authorId, reason, noted, via: "scheduled", error, from: null });
+    return "held" as const;
   }
 
   /** A reply that goes out with no agent behind it. Only Autopilot calls this, after its own checks. */
@@ -2077,6 +2398,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     const agents = await agentsById();
     const reads = await store.getReadTimes(items.map((t) => t.id), viewerId);
     const insights = ai ? await ai.listDetails(items.map((t) => t.id)) : new Map();
+    const scheduled = await scheduledByTicket(items.map((t) => t.id));
     const contactsById = new Map(contacts.map((c) => [c.id, c]));
     const customersById = new Map(customers.map((c) => [c.id, c]));
     const list: TicketListItem[] = items.map((ticket) => {
@@ -2091,9 +2413,22 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
         urgency: insights.get(ticket.id)?.urgency ?? null,
         summary: insights.get(ticket.id)?.summary ?? null,
         draftReady: insights.get(ticket.id)?.draftReady ?? false,
+        scheduledAt: scheduled.get(ticket.id)?.[0]?.sendAt ?? null,
       };
     });
     return { items: list, total };
+  }
+
+  /** Each ticket's scheduled replies, soonest first. A store without the table (0012 not applied) has none. */
+  async function scheduledByTicket(ticketIds: string[]) {
+    const byTicket = new Map<string, ScheduledReply[]>();
+    if (!ticketIds.length) return byTicket;
+    try {
+      for (const row of await store.listScheduledReplies(ticketIds)) byTicket.set(row.ticketId, [...(byTicket.get(row.ticketId) ?? []), row]);
+    } catch (error) {
+      log("warn", "scheduled replies couldn't be read (is 0012_scheduled_replies applied?)", { error: String(error) });
+    }
+    return byTicket;
   }
 
   async function getTicket(id: string, viewerId: string): Promise<TicketDetail> {
@@ -2109,6 +2444,15 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       : { items: [] as Ticket[], total: 0 };
     const facts = ticket.customerId ? await accountFacts(ticket.customerId) : [];
     const copilot = ai ? await ai.ticketDetail(ticket.id) : { insight: null, suggestion: null };
+    const scheduledReplies: ScheduledReplyView[] = [];
+    for (const row of (await scheduledByTicket([ticket.id])).get(ticket.id) ?? []) {
+      const files = [];
+      for (const fileId of row.attachmentIds) {
+        const file = await store.getAttachment(fileId);
+        if (file) files.push({ id: file.id, filename: file.filename, contentType: file.contentType, size: file.size });
+      }
+      scheduledReplies.push({ ...row, author: agents.get(row.authorId) ?? null, attachments: files });
+    }
     await store.markRead(ticket.id, viewerId, now());
     const ch = channel(ticket.channelId);
     const recipients =
@@ -2135,6 +2479,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       accountFacts: facts,
       insight: copilot.insight,
       suggestion: copilot.suggestion,
+      scheduledReplies,
     };
   }
 
@@ -2516,8 +2861,9 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
   }
 
   /**
-   * Run every few minutes: polls channels, renews subscriptions, fails sends that never finished,
-   * removes old reply addresses, and with Copilot, retries answers emailed to an alert.
+   * Run every few minutes: polls channels, renews subscriptions, sends scheduled replies that are
+   * due, fails sends that never finished, removes old reply addresses, and with Copilot, retries
+   * answers emailed to an alert.
    */
   async function runScheduled() {
     const summary: Record<string, string> = {};
@@ -2534,6 +2880,13 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
         log("error", "channel sync failed", { channelId: ch.id, error: String(error) });
         summary[ch.id] = "failed";
       }
+    }
+    // After the channels: a customer's message that just arrived holds a reply scheduled before it.
+    let scheduled: Awaited<ReturnType<typeof sendDueReplies>> | null = null;
+    try {
+      scheduled = await sendDueReplies();
+    } catch (error) {
+      log("warn", "sending scheduled replies failed (is 0012_scheduled_replies applied?)", { error: String(error) });
     }
     try {
       await store.deleteAgentTokens(new Date(now().getTime() - AGENT_TOKEN_KEEP_DAYS * DAY));
@@ -2560,7 +2913,8 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       }
       if (emailedAnswers) aiSummary = { ...aiSummary, emailedAnswers };
     }
-    return { channels: summary, staleFailed: stale.length, ...(aiSummary ? { ai: aiSummary } : {}) };
+    const scheduledSummary = scheduled && scheduled.sent + scheduled.held + scheduled.failed > 0 ? { scheduled } : {};
+    return { channels: summary, staleFailed: stale.length, ...scheduledSummary, ...(aiSummary ? { ai: aiSummary } : {}) };
   }
 
   return {
@@ -2568,6 +2922,10 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     handleWebhook,
     runScheduled,
     reply,
+    scheduleReply,
+    editScheduledReply,
+    sendScheduledReply,
+    cancelScheduledReply,
     startTicket,
     listChannels,
     listContacts,

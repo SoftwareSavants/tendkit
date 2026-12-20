@@ -108,6 +108,23 @@ export type TicketListItem = {
   urgency?: Urgency | null;
   summary?: string | null;
   draftReady?: boolean;
+  /** When the soonest reply scheduled on it goes out. */
+  scheduledAt?: DateLike | null;
+};
+
+/** A reply waiting to go out at `sendAt` (`support.scheduleReply`). It goes as its author's, whoever edits or sends it. */
+export type ScheduledReply = {
+  id: string;
+  authorId: string;
+  author: Agent | null;
+  text: string;
+  attachments: FileInfo[];
+  status: "open" | "waiting" | "solved" | null;
+  cc: Address[] | null;
+  sendAt: DateLike;
+  /** "sending" while it goes out: it can no longer be changed. */
+  state: "scheduled" | "sending";
+  updatedAt: DateLike;
 };
 
 export type TicketCounts = Record<TicketStatus, number> & { unassigned: number; mine: number };
@@ -182,6 +199,8 @@ export type TicketDetail = {
   insight?: TicketInsight | null;
   /** The suggested reply nobody has used or discarded yet. */
   suggestion?: Suggestion | null;
+  /** Replies scheduled to go out later, soonest first. */
+  scheduledReplies?: ScheduledReply[];
 };
 
 export type ListQuery = {
@@ -628,6 +647,27 @@ export interface SupportClient {
   listContacts?(input: { customerId?: string; search?: string }): Promise<Recipient[]>;
   /** `support.uploadAttachment` with `ticketId: null` and your agent's id as `uploadedBy`. */
   uploadForNewTicket?(input: { file: File }): Promise<FileInfo>;
+  /*
+   * Send later. With `scheduleReply`, the reply box's Send offers Send later, and a ticket shows
+   * its scheduled replies with Edit, Send now and Cancel (needing the other three). Each calls the
+   * `support` method of the same name with your signed-in agent's id as `agentId` on the server.
+   */
+  /** `support.scheduleReply`: `reply`'s input and when to send it. */
+  scheduleReply?(input: {
+    ticketId: string;
+    text: string;
+    attachmentIds: string[];
+    status: "waiting" | "solved" | "open";
+    cc?: Address[];
+    suggestionId?: string;
+    sendAt: Date;
+  }): Promise<{ id: string; sendAt: DateLike }>;
+  /** `support.editScheduledReply`: any agent may change any scheduled reply. */
+  editScheduledReply?(input: { id: string; text?: string; sendAt?: Date }): Promise<{ id: string; sendAt: DateLike }>;
+  /** `support.sendScheduledReply`: sends it now. */
+  sendScheduledReply?(input: { id: string }): Promise<unknown>;
+  /** `support.cancelScheduledReply`. */
+  cancelScheduledReply?(input: { id: string }): Promise<unknown>;
   /** `support.stats`: the numbers behind `SupportInsights`. Leave it off if you don't mount that screen. */
   stats?(input: { from: Date; to: Date; responseTargetMinutes: number }): Promise<SupportStats>;
   ai?: SupportAiClient;

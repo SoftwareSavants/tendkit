@@ -54,12 +54,21 @@ export type AlertMessages = {
   failedTo: string;
   failedRetry: string;
 
-  /* An email to the alert's address didn't reach the customer. */
-  notSent: { reply: string; answer: string };
+  /* An email to the alert's address scheduled a reply. {time}: when it goes, in the agent's time zone. */
+  scheduled: string;
+  scheduledFor: string;
+  scheduledHint: string;
+
+  /* An email to the alert's address, or a scheduled reply, didn't reach the customer. */
+  notSent: { reply: string; answer: string; scheduled: string };
   /** When it may not have been the agent: another sender, or one that couldn't be verified. */
   notSentUnsure: { reply: string; answer: string };
   /** Why, and what to do. {from}: the address it came from. */
   reasons: Record<NotSentReason, string>;
+  /** Why a scheduled reply held back at its time. */
+  scheduledReasons: Record<"customer_wrote" | "already_replied" | "not_sent" | "failed", string>;
+  /** "unclear", for a "send at …" line that couldn't be read. {command}: that line. */
+  unclearTime: string;
   /** "empty", for Edit and send and for answers: their emails end with a "{line}" line. */
   emptyAboveLine: string;
   /** "failed", for answers. */
@@ -78,6 +87,8 @@ export type AlertMessages = {
 
   /* Under the alert: where replies go, when they reach the customer, and why it came. {team}: your `teamName`. */
   footerReplies: string;
+  /** Under it: how to send later. */
+  footerLater: string;
   footerTeam: string;
   footerNoTeam: string;
 };
@@ -122,7 +133,11 @@ const en: AlertMessages = {
   failedTo: "The reply to {to} couldn't be delivered.",
   failedRetry: "You can retry it from the ticket.",
 
-  notSent: { reply: "Your reply wasn't sent.", answer: "Your answers weren't used." },
+  scheduled: "Reply scheduled",
+  scheduledFor: "Your reply goes out on {time}.",
+  scheduledHint: "It isn't sent if the customer writes again or someone else replies first. Change or cancel it from the ticket.",
+
+  notSent: { reply: "Your reply wasn't sent.", answer: "Your answers weren't used.", scheduled: "Your scheduled reply wasn't sent." },
   notSentUnsure: { reply: "A reply to this alert wasn't sent.", answer: "Answers to this alert weren't used." },
   reasons: {
     customer_wrote: "The customer wrote again after the message you answered. Read what they added, then reply.",
@@ -138,6 +153,13 @@ const en: AlertMessages = {
     unverified: "It couldn't be verified as sent from your address. If it was you, reply from the ticket instead.",
     expired: "This alert is more than 30 days old. Reply from the ticket instead.",
   },
+  scheduledReasons: {
+    customer_wrote: "The customer wrote after you scheduled it. Read what they added, then reply.",
+    already_replied: "Someone replied to the customer after you scheduled it. Read their reply on the ticket before you add to it.",
+    not_sent: "The inbox couldn't send it at its time. Reply from the ticket instead.",
+    failed: "It couldn't be delivered to the customer. Retry it from the ticket.",
+  },
+  unclearTime: "“{command}” isn't a time the inbox can read. Write it like “send tomorrow at 9:00”, alone on the first line.",
   emptyAboveLine: "Nothing was written above the “{line}” line. Write above that line.",
   failedAnswers: "Copilot couldn't draft again with them. Write the reply from the ticket.",
   noted: "What you wrote is saved on the ticket as an internal note.",
@@ -152,6 +174,7 @@ const en: AlertMessages = {
   viewTickets: "View tickets",
 
   footerReplies: "Replies to this email go to the customer.",
+  footerLater: "To send yours later, start it with a line such as “send tomorrow at 9:00”.",
   footerTeam: "You're receiving this because you're on the {team} team.",
   footerNoTeam: "You're receiving this because you're on the support team.",
 };
@@ -191,7 +214,11 @@ export const alertMessages = {
     failedTo: "La réponse envoyée à {to} n'a pas pu être distribuée.",
     failedRetry: "Vous pouvez la renvoyer depuis le ticket.",
 
-    notSent: { reply: "Votre réponse n'a pas été envoyée.", answer: "Vos réponses n'ont pas été utilisées." },
+    scheduled: "Réponse programmée",
+    scheduledFor: "Votre réponse partira le {time}.",
+    scheduledHint: "Elle ne sera pas envoyée si le client écrit à nouveau ou si quelqu'un d'autre répond avant. Modifiez-la ou annulez-la depuis le ticket.",
+
+    notSent: { reply: "Votre réponse n'a pas été envoyée.", answer: "Vos réponses n'ont pas été utilisées.", scheduled: "Votre réponse programmée n'a pas été envoyée." },
     notSentUnsure: { reply: "Une réponse à cette alerte n'a pas été envoyée.", answer: "Des réponses à cette alerte n'ont pas été utilisées." },
     reasons: {
       customer_wrote: "Le client a écrit à nouveau après le message auquel vous avez répondu. Lisez ce qu'il a ajouté, puis répondez.",
@@ -207,6 +234,13 @@ export const alertMessages = {
       unverified: "Impossible de vérifier que l'e-mail provient bien de votre adresse. Si c'était vous, répondez plutôt depuis le ticket.",
       expired: "Cette alerte date de plus de 30 jours. Répondez plutôt depuis le ticket.",
     },
+    scheduledReasons: {
+      customer_wrote: "Le client a écrit après que vous l'avez programmée. Lisez ce qu'il a ajouté, puis répondez.",
+      already_replied: "Quelqu'un a répondu au client après que vous l'avez programmée. Lisez cette réponse dans le ticket avant de la compléter.",
+      not_sent: "La boîte de réception n'a pas pu l'envoyer à l'heure prévue. Répondez plutôt depuis le ticket.",
+      failed: "Elle n'a pas pu être distribuée au client. Renvoyez-la depuis le ticket.",
+    },
+    unclearTime: "Impossible de lire l'heure dans « {command} ». Écrivez par exemple « envoyer demain à 9h », seul sur la première ligne.",
     emptyAboveLine: "Rien n'était écrit au-dessus de la ligne « {line} ». Écrivez au-dessus de cette ligne.",
     failedAnswers: "Copilot n'a pas pu rédiger une nouvelle réponse avec elles. Rédigez la réponse depuis le ticket.",
     noted: "Ce que vous avez écrit est enregistré dans le ticket comme note interne.",
@@ -221,6 +255,7 @@ export const alertMessages = {
     viewTickets: "Voir les tickets",
 
     footerReplies: "Les réponses à cet e-mail sont envoyées au client.",
+    footerLater: "Pour envoyer la vôtre plus tard, commencez-la par une ligne comme « envoyer demain à 9h ».",
     footerTeam: "Vous recevez cet e-mail car vous faites partie de l'équipe {team}.",
     footerNoTeam: "Vous recevez cet e-mail car vous faites partie de l'équipe support.",
   },
@@ -258,7 +293,11 @@ export const alertMessages = {
     failedTo: "تعذّر تسليم الرد المرسل إلى {to}.",
     failedRetry: "يمكنك إعادة إرساله من التذكرة.",
 
-    notSent: { reply: "لم يُرسَل ردك.", answer: "لم تُستخدم إجاباتك." },
+    scheduled: "رد مجدول",
+    scheduledFor: "سيُرسَل ردك في {time}.",
+    scheduledHint: "لن يُرسَل إذا كتب العميل مجددًا أو ردّ أحد آخر قبله. يمكنك تعديله أو إلغاؤه من التذكرة.",
+
+    notSent: { reply: "لم يُرسَل ردك.", answer: "لم تُستخدم إجاباتك.", scheduled: "لم يُرسَل ردك المجدول." },
     notSentUnsure: { reply: "لم يُرسَل رد على هذا التنبيه.", answer: "لم تُستخدم إجابات على هذا التنبيه." },
     reasons: {
       customer_wrote: "كتب العميل مجددًا بعد الرسالة التي رددت عليها. اقرأ ما أضافه ثم ردّ.",
@@ -274,6 +313,13 @@ export const alertMessages = {
       unverified: "تعذّر التحقق من أن الرسالة أُرسلت من عنوانك. إن كنت أنت من أرسلها، فردّ من التذكرة بدلًا من ذلك.",
       expired: "مضى على هذا التنبيه أكثر من 30 يومًا. ردّ من التذكرة بدلًا من ذلك.",
     },
+    scheduledReasons: {
+      customer_wrote: "كتب العميل بعد أن جدولت الرد. اقرأ ما أضافه ثم ردّ.",
+      already_replied: "ردّ أحدهم على العميل بعد أن جدولت الرد. اقرأ ذلك الرد في التذكرة قبل أن تضيف إليه.",
+      not_sent: "تعذّر على صندوق الوارد إرساله في موعده. ردّ من التذكرة بدلًا من ذلك.",
+      failed: "تعذّر تسليمه إلى العميل. أعد إرساله من التذكرة.",
+    },
+    unclearTime: "تعذّر فهم الموعد في «{command}». اكتبه مثل «أرسل غدا الساعة 9» وحده في السطر الأول.",
     emptyAboveLine: "لم يُكتب شيء فوق السطر «{line}». اكتب فوق ذلك السطر.",
     failedAnswers: "تعذّر على Copilot إعادة الصياغة بها. اكتب الرد من التذكرة.",
     noted: "حُفظ ما كتبته في التذكرة كملاحظة داخلية.",
@@ -288,6 +334,7 @@ export const alertMessages = {
     viewTickets: "عرض التذاكر",
 
     footerReplies: "الردود على هذه الرسالة تصل إلى العميل.",
+    footerLater: "لإرسال ردك لاحقًا، ابدأه بسطر مثل «أرسل غدا الساعة 9».",
     footerTeam: "تصلك هذه الرسالة لأنك عضو في فريق {team}.",
     footerNoTeam: "تصلك هذه الرسالة لأنك عضو في فريق الدعم.",
   },
