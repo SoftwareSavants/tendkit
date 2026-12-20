@@ -7,7 +7,7 @@ export const DOCS: DocGroup[] = [
     title: "Getting started",
     pages: [
       { title: "Introduction", href: "/docs", description: "What Tendkit is, what you get, and how the pieces fit together." },
-      { title: "Installation", href: "/docs/installation", description: "Add Tendkit to a Next.js app with the shadcn CLI and create the tables." },
+      { title: "Installation", href: "/docs/installation", description: "A working inbox, customer portal and alert emails in a Next.js app in 15 minutes, then auth, email and deploying." },
       { title: "The service", href: "/docs/service", description: "createSupport: storage, channels, notifications, automatic replies and every option." },
       { title: "Auth and directory", href: "/docs/directory", description: "Who is signed in, which customer a sender belongs to and who your agents are, for Better Auth, Supabase Auth, Clerk or Auth.js." },
       { title: "Storage", href: "/docs/storage", description: "Where attachments live: S3 and compatible stores, Supabase Storage, a folder on disk, or your own." },

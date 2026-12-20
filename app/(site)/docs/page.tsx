@@ -9,13 +9,15 @@ export const metadata: Metadata = {
 };
 
 const ITEMS = [
+  ["starter", "All of the below, set up in a Next.js app: the inbox at /inbox, the portal at /support, alert emails and attachments, from environment variables. The quickest start."],
   ["support", "The engine: tickets, threading, automatic-mail detection, notifications and the service your API calls."],
   ["support-postgres", "Drizzle schema, migration and store for Postgres."],
   ["support-d1", "The same for SQLite and Cloudflare D1, without transactions."],
   ["support-handler", "One API route for the screens, the customer portal, webhooks and scheduled work, behind your sign-in."],
   ["support-ai-*", "Optional AI: triage, summaries and suggested replies, with any AI SDK model."],
   ["support-alerts", "Alert emails for your team, in each agent's language. Agents answer customers from their inbox. Send with Resend or any provider."],
-  ["support-ui", "The inbox, ticket, composer, customer linking and customer portal screens."],
+  ["support-ui", "The inbox, ticket, composer, customer linking, insights and customer portal screens, and their fetch clients."],
+  ["storage-*", "Where attachments live: S3 and compatible stores, Supabase Storage, or a folder on disk."],
   ["channel-*", "One adapter per provider: Resend, Microsoft 365, Gmail, SMTP/IMAP, Twilio, WhatsApp, Telegram and a signed API."],
 ];
 
@@ -39,7 +41,10 @@ export default function Introduction() {
       </p>
 
       <H2 id="what-you-get">What you get</H2>
-      <p>Tendkit is a shadcn registry. Add the items you need:</p>
+      <p>
+        Tendkit is a shadcn registry. Start with <code>starter</code>, which{" "}
+        <Link href="/docs/installation">runs in 15 minutes</Link>, or add the items you need:
+      </p>
       <div className="my-6 overflow-hidden rounded-xl border">
         <table className="w-full text-sm">
           <tbody className="divide-y">

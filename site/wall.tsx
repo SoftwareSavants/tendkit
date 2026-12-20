@@ -372,7 +372,7 @@ function ChannelsCard() {
   const [on, setOn] = useState<Set<string>>(new Set(["channel-resend", "channel-twilio"]));
   const [copied, setCopied] = useState(false);
   const picked = CHANNELS.filter((c) => on.has(c.item));
-  const command = `npx shadcn@latest add ${["support", "support-postgres", "support-ui", ...picked.map((c) => c.item)].map((i) => `${REGISTRY_URL}/${i}.json`).join(" ")}`;
+  const command = `npx shadcn@latest add ${["starter", ...picked.filter((c) => c.item !== "channel-resend").map((c) => c.item)].map((i) => `${REGISTRY_URL}/${i}.json`).join(" ")}`;
   return (
     <Card className="gap-4">
       <CardHeader>

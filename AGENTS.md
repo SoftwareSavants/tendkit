@@ -18,6 +18,12 @@ Tendkit is an open-source (MIT) customer support kit distributed as a **shadcn r
 | `registry/support/ai.ts`, `ai-store.ts`, `knowledge.ts`, `memory.ts`, `actions.ts`, `autopilot.ts` | Optional AI ("Copilot"): `supportAi()` plugs into `createSupport({ ai })`. Triage, suggested replies (a draft asks the agent what its sources don't hold instead of promising a follow-up: `questions` on the suggestion, answered through `answerQuestions`, which drafts again and keeps the remembered answers as approved answers), refine, knowledge sync, memory (approved answers, lessons from edited drafts, guidance suggestions, gaps, articles) and actions (`supportAi({ actions })`: lookups run while drafting as AI SDK tools; changes are only ever proposed by the model and run through `ai.runAction` with an agent's id, for the ticket's own customer; `actions.ts` holds the model-free parts: the form built from a schema, the timeout, run states). `ai.ts` is the only file that imports the `ai` package; `service.ts` never does. `memory.ts` holds the model-free parts, including `safeLesson`, the check that keeps one customer's details out of another's draft. Autopilot (`supportAi({ autopilot })`) sends replies on topics the team switched on: `autopilot.ts` holds the model-free parts (`editWeight`, `trackRecord`, `isEligible`, `autopilotBlock`, the guard a reply passes), `ai.ts` plans and sends (`planAutopilot`, `deliver`, `runAutopilot`), and `service.ts` exposes the one unattended send path to it (`sendUnattended`). A topic is only ever switched on by `setAutopilotTopic` with an agent's id, and only when eligible; any failure leaves the draft to a person. Stores and migrations are `postgres/ai-*` and `d1/ai-*` (`0001_ai.sql`, `0002_memory.sql`, `0003_actions.sql`, `0004_autopilot.sql`, `0007_proactive.sql`, `0008_outreach_record.sql`, `0009_questions.sql`; migrations are generated with `drizzle-kit generate` and `--config drizzle.d1.config.ts`, and 0004 ends with two hand-written backfill statements). Model calls never run inside a store transaction. |
 | `registry/support/proactive.ts` | Proactive and self-serve, the model-free and database-free parts, shipped with the core item: what a signal is and when one is left unsent (`signalDecision`, `PROACTIVE_DEFAULTS`), `validKind`, `personalise` for a broadcast's {name} and {company}, and the checks a portal answer passes (`looksLikeInjection`, `revealsInternal`, `handoffNote`, `SELF_SERVE_DEFAULTS`). `service.ts` holds writing first (`startTicket`, `openConversation`, `listChannels`, `listContacts`, `signal`, `portal.ask`, `rateAnswer`, `escalate`) and `channel.ts` the capability behind it (`canStartConversation`, `startBlockedReason`). `ai.ts` does the rest: `signal` and `recipientFor`, `draftOpening`, the Outreach queue (`listOutreach`, `sendOutreach`, `dismissOutreach`, `holdOutreach`), kinds that send on their own (`planOutreach`, `deliverOutreach`, `runProactive`, `getOutreachKinds`, `setOutreachKind`, `flagOutreach`; a kind's record is read through `outreachOutcome` in `autopilot.ts`, hears of an unhappy answer through `noteFollowUp`, and Autopilot's kill switch stops it), incident broadcast (`previewBroadcast`, `draftBroadcast`, `sendBroadcast`, one message per spike and customer by a unique index) and the Ask box (`ask`, answering only for the customer the service passed). Tables and the `self_serve` setting are in `0007_proactive.sql`, and a kind's record after sending (follow-up, flags, pause reason) in `0008_outreach_record.sql` (AI stores). |
 | `registry/support-ui/` | The screens: inbox, ticket, composer, link-customer dialog, portal (`support-requests.tsx`), the AI parts (`ai.tsx`, with `DraftQuestions` above the reply box when the client has `answerQuestions`, `support-ai-settings.tsx`, `memory.tsx` with the approved-answer and article dialogs and the reply box's "/" picker, `actions.tsx` with the proposed-action cards and the run dialog, `autopilot.tsx` with the readiness view, the held reply, the "Sent by Autopilot" mark and `OutreachMark`, the same flag on a message outreach sent on its own, and `voice.tsx`, the reply box's voice mode; all shown only when the client has `ai`, and each memory part only when the client has its method), the proactive parts (`new-ticket-dialog.tsx` with `NewTicketDialog` and `NewTicketButton`, shown when the client has `startTicket`; `outreach.tsx` with `OutreachQueue`, the inbox's Outreach tab, `OutreachKinds` inside AI settings and `BroadcastDialog` behind a spike's "Message customers"; `support-ask.tsx` with `SupportAsk`, the portal's Ask box, shown when the portal client has `ask` and `list()` says so), `provider.tsx`, `client.ts` (the `SupportClient` contract), `messages/en.json` |
+| `registry/support/handler.ts` | `createSupportHandler`: one fetch handler (`Request` → `Response`) for every agent, AI and portal method, webhooks, cron and disk downloads. Who is calling comes only from the app's `agent()` and `customer()`; every input is rebuilt field by field; agent and portal calls need POST and `x-tendkit: 1`. Tests: `tests/handler.test.ts`. |
+| `registry/support-ui/fetch-client.ts` | `createSupportClient`, `createSupportPortalClient` and `getSupportSession`: the screens' clients over the handler, shipped with `support-ui`. |
+| `registry/support/alerts/` | `emailAlerts` (`index.ts`: who gets what, one email per agent in their language), `templates.ts` (HTML and text), `messages.ts` (en, fr, ar) and `resendSender` (`resend.ts`). Tests: `tests/alerts.test.ts`. |
+| `registry/support/storage/` | `diskStorage` (Node, signed links served by the handler's `/files`), `s3Storage` (SigV4 over fetch: S3, R2, MinIO) and `supabaseStorage`. Tests: `tests/storage.test.ts`. |
+| `registry/starter/` | The `starter` item: `lib/support/index.ts` (the setup the developer edits, read from env vars, built on the first request so `next build` needs none), `auth.ts` and `directory.ts` (development identities, only under `NODE_ENV=development`; replaced by the recipes in `/docs/directory`), `db.ts`, `outbox.ts` (email to the log until `RESEND_API_KEY`), `migrate.mjs`, the route, `app/inbox` and `app/support` behind `components/support/inbox-shell.tsx` and `portal-shell.tsx`. Its files import each other by `@/`, as app code does; `tsconfig.json` maps those paths for `pnpm typecheck`. Tests: `tests/starter.test.ts`, and the install job. |
+| `tests/install/` | The install job's tools: `serve-registry.mjs` (serves `public/r` with production URLs rewritten), `smoke.mjs` (the round trip over HTTP), `click-through.mjs` (Playwright), and `app/` (the sign-in the job swaps in, as a developer would). |
 | `registry.json` → `public/r/` | Registry items, built by `pnpm registry:build`. **Commit `public/r`**; CI fails if it's stale. |
 | `tests/` | Vitest. The service, AI, memory, actions, autopilot, insights and proactive suites run on PGlite and again on SQLite/D1 (`TENDKIT_STORE=d1`); `ai-helpers.ts` has the scripted model they share. AI tests use the AI SDK's mock model (`ai/test`). Adapters are tested against recorded payloads. |
 | `app/(site)/`, `site/` | The website (Next.js static export). `site/docs/nav.ts` drives the docs sidebar, prev/next and ⌘K search; adapter docs pages are generated from `site/docs/channels-data.tsx`. |
@@ -50,6 +56,7 @@ Before calling any change done: `pnpm typecheck`, `pnpm test`, `pnpm registry:bu
   - no `asChild` inside `registry/support-ui`.
   Run the end-to-end install test (below) after changing the screens.
 - **Registry dependencies are full URLs** (`https://tendkit.softwaresavants.dev/r/<item>.json`), so installs work without a `components.json` registry entry.
+- **Targets are project-relative** (`lib/support/…`, `components/support/…`, `app/…`), never `~/…`: the CLI puts them under `src/` when the project has one, as create-next-app does by default. Only `.data/.gitignore` is `~/`, since the disk storage folder is relative to the project root.
 - **Untrusted input stays untrusted.** Messages with `source: "api"` (the signed API channel, contact forms) or that fail DMARC (or both SPF and DKIM) never link to an account and never get an acknowledgement. Account holders are never blocked by a spam mark.
 - **Worldwide examples only.** Site copy, demo data, docs snippets, test fixtures and comments use invented international names: Emma Clarke at Northwind Coffee, Acme, Priya Patel, Daniel Kim, `.test` domains, +1 415 555 01xx numbers, USD. No local or real names.
 - **Claims must match the code.** Every option, default and behaviour on the site and in the docs is checked against `registry/`. When behaviour changes, update `site/docs/*`, `site/docs/channels-data.tsx`, `public/llms.txt` and the README.
@@ -58,18 +65,22 @@ Before calling any change done: `pnpm typecheck`, `pnpm test`, `pnpm registry:bu
 
 ## Testing an install end to end
 
-This is how the Base UI bugs were found:
+The `Install` workflow (`.github/workflows/install.yml`) does it on every push and pull request, for Base UI and Radix: it creates a Next.js app, adds the starter from this commit's `public/r` (served by `tests/install/serve-registry.mjs`, which rewrites the production URLs), type-checks and builds, migrates a Postgres service container twice, checks that a production build with the development sign-in lets nobody in, swaps in `tests/install/app/lib/support/{auth,directory}.ts` as a developer would, then runs `tests/install/smoke.mjs` (portal request, inbox, reply with a file, download, a tampered link, cron with and without the secret) and `tests/install/click-through.mjs` in Chromium (the assignee filter label, "…" → Change customer, the status and assignee menus, an attachment and a reply). Run it after changing the screens, the handler or the starter.
+
+To run it by hand, with Postgres on `localhost:5432`:
 
 ```bash
-npx create-next-app@latest acme --ts --tailwind --app --no-eslint --no-src-dir --import-alias "@/*" --use-pnpm --yes
-cd acme && npx shadcn@latest init -d -y --no-monorepo            # Base UI (base-nova)
-#  or:   npx shadcn@latest init -t next -b radix -p nova -y --no-monorepo   # Radix (radix-nova)
-R=https://tendkit.softwaresavants.dev/r
-npx shadcn@latest add $R/support.json $R/support-postgres.json $R/support-ui.json $R/channel-resend.json -y --overwrite
-npx next typegen && npx tsc --noEmit && pnpm build
+node tests/install/serve-registry.mjs 4100 &
+npx create-next-app@latest acme --yes && cd acme
+npx shadcn@latest init -d                       # Base UI;  Radix: npx shadcn@latest init -b radix -p nova -y --no-monorepo
+npx shadcn@latest add http://localhost:4100/r/starter.json
+# .env.local: SUPPORT_FILES_SECRET and CRON_SECRET (openssl rand -hex 32)
+node src/lib/support/migrate.mjs && npm run dev
+CRON_SECRET=… node <tendkit>/tests/install/smoke.mjs http://localhost:3000
+npm i --no-save playwright && npx playwright install chromium && cp <tendkit>/tests/install/click-through.mjs . && node click-through.mjs
 ```
 
-Then mount the screens with the demo client (copy `site/demo-client.ts`, changing its import to `@/components/support/client`), and click through: the assignee filter label, "…" → Change customer, the status and assignee menus, and a reply. To exercise the engine itself, run it on PGlite with the copied `lib/support/postgres/0000_init.sql`.
+Under `next dev` the starter's development identities sign in both sides, so no cookies are needed.
 
 ## Shipping a change to the apps
 
@@ -84,7 +95,7 @@ Diff a copied file against `registry/` before overwriting it: the apps' UI copie
 
 - **shadcn registry directory:** PR shadcn-ui/ui#12646 adds `@tendkit` (from the fork `iabdousd/ui`). Once merged, `npx shadcn add @tendkit/support` works without any configuration.
 - **Good first issues #1 to #7:** adapters for Postmark, SES, SendGrid, Mailgun, Slack and Discord, and translations.
-- **Not done yet:** buying tendkit.dev; a CI job that runs the end-to-end install test; a launch (Show HN and similar).
+- **Not done yet:** buying tendkit.dev; a launch (Show HN and similar).
 
 <!-- BEGIN:nextjs-agent-rules -->
 

@@ -5,7 +5,7 @@ import { Code } from "@/site/code";
 import { GITHUB_URL, REGISTRY_URL } from "@/site/config";
 import { Wall } from "@/site/wall";
 
-const INSTALL = `npx shadcn@latest add ${REGISTRY_URL}/support.json`;
+const INSTALL = `npx shadcn@latest add ${REGISTRY_URL}/starter.json`;
 
 export default function Home() {
   return (
@@ -44,12 +44,12 @@ export default function Home() {
       <section className="mx-auto flex max-w-2xl flex-col items-center px-4 pt-6 pb-24 text-center">
         <h2 className="text-xl font-semibold tracking-[-0.02em]">Add it to your app</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          The CLI copies the inbox, the engine and the adapters you pick into your repo.
+          One command copies a working inbox, customer portal and alert emails into your Next.js app.
         </p>
         <Code title="Terminal" lang="bash" code={INSTALL} className="mt-6 w-full text-start" />
         <div className="mt-6 flex gap-2">
           <Button asChild size="sm" className="rounded-full px-4">
-            <Link href="/docs">Read the docs</Link>
+            <Link href="/docs/installation">Install guide</Link>
           </Button>
           <Button asChild size="sm" variant="ghost" className="rounded-full px-4">
             <Link href="/docs/channels">See every channel</Link>

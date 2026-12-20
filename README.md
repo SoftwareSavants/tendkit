@@ -17,54 +17,31 @@ Customer support you own. Tendkit is a shared inbox, tickets and a customer port
 
 | Item | What it installs |
 |---|---|
+| `starter` | Everything below, set up: the service and its API route configured from environment variables, the agent inbox at `/inbox`, the customer portal at `/support`, alert emails, attachments on disk or S3, a migration command and a development sign-in to replace with your auth |
 | `support` | The core: ticket model, threading, auto-reply detection, the service your API calls (`lib/support`) |
-| `support-postgres` | Drizzle schema, a starting migration and the store for Postgres |
+| `support-postgres` | Drizzle schema, migrations and the store for Postgres |
 | `support-d1` | The same for SQLite and Cloudflare D1 (no transactions needed) |
 | `support-ai`, `support-ai-postgres`, `support-ai-d1` | Optional AI: the engine (depends only on `ai`), its tables and store |
-| `support-ui` | Inbox, ticket, composer and customer-portal screens (`components/support`) |
+| `support-handler` | One API route for the screens, the portal, webhooks, cron and file downloads, behind your own sign-in |
+| `support-ui` | Inbox, ticket, composer, insights and customer-portal screens, and the fetch clients that call the route (`components/support`) |
+| `support-alerts` | Alert emails for your team in English, French and Arabic, sent with Resend or your provider |
+| `storage-disk`, `storage-s3`, `storage-supabase` | Where attachments live: a folder on your server, S3 and compatible stores (R2, MinIO), Supabase Storage |
 | `channel-resend`, `channel-microsoft365`, `channel-gmail`, `channel-smtp`, `channel-twilio`, `channel-whatsapp`, `channel-telegram`, `channel-api` | One adapter each |
 
 ## Install
 
-Tendkit targets Next.js (App Router), Tailwind 4, shadcn/ui, TanStack Query and Drizzle. Other stacks work by editing the copied code, which is yours.
+Tendkit targets Next.js (App Router), Tailwind 4, shadcn/ui (Base UI or Radix), TanStack Query and Drizzle. Other stacks work by editing the copied code, which is yours. With Postgres running:
 
-1. Add the registry to `components.json`:
+```bash
+npx shadcn@latest add https://tendkit.softwaresavants.dev/r/starter.json
+# In .env.local: DATABASE_URL, and SUPPORT_FILES_SECRET and CRON_SECRET from `openssl rand -hex 32`
+node lib/support/migrate.mjs     # src/lib/support/migrate.mjs with a src folder
+npm run dev
+```
 
-   ```json
-   { "registries": { "@tendkit": "https://tendkit.softwaresavants.dev/r/{name}.json" } }
-   ```
+Open `/support` to write a request as a customer and `/inbox` to answer it as an agent. Under `next dev` you're signed in as both; anywhere else nobody is until you replace `lib/support/auth.ts` and `lib/support/directory.ts` with the [recipe for your auth](https://tendkit.softwaresavants.dev/docs/directory). Email is printed to the server log until you set up Resend.
 
-2. Add the pieces you need:
-
-   ```bash
-   npx shadcn add @tendkit/support @tendkit/support-postgres @tendkit/support-ui @tendkit/channel-resend
-   ```
-
-   In a monorepo, install server and UI items where they belong: run with `--cwd packages/api` for the server items and `--cwd apps/web` for `support-ui`. Then fix the few imports that cross packages.
-
-3. Add the schema to your Drizzle schema and generate a migration. `lib/support/postgres/0000_init.sql` is the reference.
-
-4. Wire it up. Create the service once per request:
-
-   ```ts
-   import { createSupport } from "@/lib/support/service";
-   import { createPostgresStore } from "@/lib/support/postgres/store";
-   import { resendChannel } from "@/lib/support/channels/resend";
-
-   export const support = createSupport({
-     store: createPostgresStore(db),
-     storage, // put / get / signed url: S3, R2, Supabase Storage…
-     channels: [resendChannel({ id: "email", apiKey, webhookSecret, address: "support@acme.com", replyAddress: "support@in.acme.com" })],
-     directory, // who is this email? which customer? who are the agents?
-     notify, // email your team
-     acknowledgement: () => ({ text: "Thanks, we've received your message and will reply to this email." }),
-     fromName: "Acme Support",
-   });
-   ```
-
-   - **Webhooks:** route `POST /api/webhooks/support/[channel]` to `support.handleWebhook(channel, request)`.
-   - **Scheduled job:** call `support.runScheduled()` every few minutes. It polls mailboxes and renews subscriptions.
-   - **API:** expose the agent and portal methods through your own API layer, behind your own auth. Pass them to `<SupportProvider>` / `<SupportPortalProvider>` as a client.
+[Installation](https://tendkit.softwaresavants.dev/docs/installation) covers connecting your auth, email, deploying (storage and cron), Copilot, drizzle-kit, moving the screens, and adding the items one by one, monorepos included.
 
 Tendkit runs in production at [Moosyl](https://moosyl.com) (Postgres on Supabase, Next.js on Workers) and [Moorsyl](https://moorsyl.com) (Cloudflare D1, R2 and Hono). In both, customers are organizations, agents are the team's admins, and an oRPC router exposes the service.
 
