@@ -3,6 +3,7 @@ import type {
   Attachment,
   Contact,
   DeliveryStatus,
+  FollowUpState,
   Identity,
   Message,
   NewAgentToken,
@@ -14,6 +15,7 @@ import type {
 } from "./types";
 import type { ChannelState } from "./channel";
 import type { PeriodBreakdown, PeriodTotals, StatsRange } from "./insights";
+import type { FollowUpSettings } from "./follow-ups";
 
 /**
  * Everything the service needs from a database. `postgres/store.ts` implements it with Drizzle;
@@ -120,7 +122,52 @@ export interface SupportStore {
   deleteScheduledReply(id: string, state?: ScheduledReply["state"]): Promise<boolean>;
   /** Replies in "scheduled" whose `sendAt` is at or before `due`, and replies in "sending" claimed before `staleBefore`. Oldest first. */
   listDueScheduledReplies(input: { due: Date; staleBefore: Date; limit: number }): Promise<ScheduledReply[]>;
+
+  /* Follow-ups (`0013_follow_ups.sql`): the team's settings, and one row per ticket. */
+
+  /** The saved settings, or null when nobody has saved any. */
+  getFollowUpSettings(): Promise<FollowUpSettings | null>;
+  saveFollowUpSettings(settings: FollowUpSettings, by: string, at: Date): Promise<void>;
+  getFollowUps(ticketIds: string[]): Promise<FollowUpState[]>;
+  /**
+   * Makes the ticket's row count from `baseAt`, with nothing sent: creates it, or resets one whose
+   * latest message from the team is older (keeping `off`). Returns the row as it now is, or null
+   * while a run is sending its follow-up.
+   */
+  startFollowUp(ticketId: string, baseAt: Date, at: Date): Promise<FollowUpState | null>;
+  /**
+   * Changes a row and stamps `updatedAt`. `where`: only while it counts from `baseAt` with `step`
+   * sent, and with `idle`, only while no run has it. Null when nothing matched.
+   */
+  updateFollowUp(ticketId: string, patch: FollowUpPatch, at: Date, where?: { baseAt?: Date; step?: number; idle?: boolean }): Promise<FollowUpState | null>;
+  /** Moves a row counting from `baseAt` with `step` sent from "idle" to "sending", once: null for every caller but the first. */
+  claimFollowUp(ticketId: string, expect: { baseAt: Date; step: number }, at: Date): Promise<FollowUpState | null>;
+  /** Gives a claimed row back as "idle", with `patch` applied. */
+  finishFollowUp(ticketId: string, patch: FollowUpPatch, at: Date): Promise<void>;
+  /** Forgets every row's `nextAt`, so each ticket is looked at again with new settings. */
+  clearFollowUpTimes(): Promise<void>;
+  /**
+   * Tickets waiting on the customer whose follow-ups may be due, oldest reply first, each with its
+   * row (null when it has none):
+   * - with no row yet, or a reply from the team after the row's latest message, sent before `freshBefore`;
+   * - idle, not stopped and with fewer than `maxStep` sent: `nextAt` passed, or with no `nextAt`,
+   *   `dueAt` passed, or with neither, the latest message sent before `gapBefore`;
+   * - claimed before `staleBefore`, by a run that never finished.
+   * Never rows an agent turned off. `replies` and `started` pick the kinds (`FollowUpKind`).
+   */
+  listFollowUpCandidates(query: {
+    now: Date;
+    freshBefore: Date;
+    gapBefore: Date;
+    staleBefore: Date;
+    maxStep: number;
+    replies: boolean;
+    started: boolean;
+    limit: number;
+  }): Promise<{ ticket: Ticket; followUp: FollowUpState | null }[]>;
 }
+
+export type FollowUpPatch = Partial<Pick<FollowUpState, "baseAt" | "step" | "lastSentAt" | "dueAt" | "nextAt" | "off" | "changedBy" | "stopped">>;
 
 export type ScheduledReplyPatch = Partial<Pick<ScheduledReply, "text" | "attachmentIds" | "status" | "cc" | "sendAt">>;
 

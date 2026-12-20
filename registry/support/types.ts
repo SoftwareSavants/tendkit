@@ -118,7 +118,13 @@ export type TicketEventType =
   /** Your team wrote first: the ticket opened with a message to the customer. `actorId` is the agent, null when it was sent automatically. */
   | "ticket_started"
   /** An agent marked an outreach message that went out on its own as wrong. */
-  | "outreach_flagged";
+  | "outreach_flagged"
+  /** A follow-up went out on its own: `data` has `messageId`, `step` and `of`. For agents only. */
+  | "follow_up_sent"
+  /** A follow-up was due and couldn't go: `data` has `step` and `reason` (a `FollowUpStop`). */
+  | "follow_up_skipped"
+  /** An agent turned the ticket's follow-ups off or on (`data.off`), or chose when the next goes (`data.at`, null for the team's schedule). */
+  | "follow_ups_changed";
 
 export type TicketEvent = {
   id: string;
@@ -169,6 +175,43 @@ export type NewScheduledReply = Pick<
   ScheduledReply,
   "ticketId" | "authorId" | "text" | "attachmentIds" | "status" | "cc" | "suggestionId" | "sendAt" | "createdAt"
 >;
+
+/**
+ * Why a ticket's follow-ups stopped for the team's latest reply. A new reply from your team
+ * starts them again. reply_window_closed: the channel only lets you write within a time after
+ * the customer's last message (WhatsApp's 24 hours). no_channel: the ticket's channel is no longer
+ * configured. no_recipient: the customer has no address on it. too_long: the text is over the
+ * channel's limit.
+ */
+export type FollowUpStop = "reply_window_closed" | "no_channel" | "no_recipient" | "too_long";
+
+/**
+ * A ticket's follow-ups (`0013_follow_ups.sql`): how far they got since the team's latest message,
+ * and what an agent changed. One row per ticket, made the first time it's needed.
+ */
+export type FollowUpState = {
+  ticketId: string;
+  /** When the message from your team the follow-ups count from went out. */
+  baseAt: Date;
+  /** Follow-ups sent since `baseAt`; one more than the steps once the sequence solved the ticket. */
+  step: number;
+  /** When the latest of them went out. The next counts from it. */
+  lastSentAt: Date | null;
+  /** When an agent wants the next one to go, instead of the team's schedule. */
+  dueAt: Date | null;
+  /** Not looked at again before this time. Cleared when the settings change. */
+  nextAt: Date | null;
+  /** An agent turned follow-ups off on this ticket. It stays off until someone turns them on. */
+  off: boolean;
+  /** Who last turned them off or on, or chose `dueAt`. */
+  changedBy: string | null;
+  /** Why they stopped for this reply. */
+  stopped: FollowUpStop | null;
+  /** "sending" while one run sends or solves: overlapping runs never do it twice. */
+  state: "idle" | "sending";
+  claimedAt: Date | null;
+  updatedAt: Date;
+};
 
 /** The alert a customer's message sends your team: a new ticket, or a reply on one. */
 export type ArrivalAlert = "ticket.created" | "ticket.customer_replied";

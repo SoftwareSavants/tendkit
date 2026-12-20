@@ -53,6 +53,11 @@
           "path": "registry/support/schedule.ts",
           "type": "registry:file",
           "target": "lib/support/schedule.ts"
+        },
+        {
+          "path": "registry/support/follow-ups.ts",
+          "type": "registry:file",
+          "target": "lib/support/follow-ups.ts"
         }
       ]
     },
@@ -102,6 +107,11 @@
           "path": "registry/support/postgres/migrations/0012_scheduled_replies.sql",
           "type": "registry:file",
           "target": "lib/support/postgres/0012_scheduled_replies.sql"
+        },
+        {
+          "path": "registry/support/postgres/migrations/0013_follow_ups.sql",
+          "type": "registry:file",
+          "target": "lib/support/postgres/0013_follow_ups.sql"
         }
       ]
     },
@@ -151,6 +161,11 @@
           "path": "registry/support/d1/migrations/0012_scheduled_replies.sql",
           "type": "registry:file",
           "target": "lib/support/d1/0012_scheduled_replies.sql"
+        },
+        {
+          "path": "registry/support/d1/migrations/0013_follow_ups.sql",
+          "type": "registry:file",
+          "target": "lib/support/d1/0013_follow_ups.sql"
         }
       ]
     },
@@ -608,6 +623,11 @@
           "target": "components/support/send-later.tsx"
         },
         {
+          "path": "registry/support-ui/follow-ups.tsx",
+          "type": "registry:file",
+          "target": "components/support/follow-ups.tsx"
+        },
+        {
           "path": "registry/support-ui/ai.tsx",
           "type": "registry:file",
           "target": "components/support/ai.tsx"
@@ -832,6 +852,11 @@
           "path": "registry/starter/app/inbox/ai/page.tsx",
           "type": "registry:file",
           "target": "app/inbox/ai/page.tsx"
+        },
+        {
+          "path": "registry/starter/app/inbox/follow-ups/page.tsx",
+          "type": "registry:file",
+          "target": "app/inbox/follow-ups/page.tsx"
         },
         {
           "path": "registry/starter/app/support/layout.tsx",

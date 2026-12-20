@@ -43,7 +43,8 @@
       "clear": "Clear filters"
     },
     "newTicket": "New ticket",
-    "scheduled": "Scheduled {when}"
+    "scheduled": "Scheduled {when}",
+    "followUp": "Follow-up {when}"
   },
   "ticket": {
     "back": "Support",
@@ -137,6 +138,63 @@
     "cancelConfirm": "Discard this reply?",
     "discard": "Discard",
     "keep": "Keep"
+  },
+  "followUps": {
+    "settings": {
+      "replies": "Follow up when the customer doesn't reply",
+      "repliesHelp": "On tickets waiting on the customer after your team's reply. A message from them, a status change or another reply from your team stops the count; your next reply starts it again.",
+      "started": "Follow up on conversations your team started",
+      "startedHelp": "When the person you wrote to first never answers.",
+      "steps": "Follow-ups",
+      "stepsHelp": "Sent from your team in the same conversation, with the signature of the agent on the ticket. {name} is the customer's first name, {agent} the agent's and {ticket} the subject.",
+      "step": "Follow-up {number}",
+      "days": "Days",
+      "daysAfterReply": "days after your reply",
+      "daysAfterStep": "days after follow-up {number}",
+      "removeStep": "Remove follow-up {number}",
+      "addStep": "Add a follow-up",
+      "message": "Message of follow-up {number}",
+      "locale": "Language",
+      "localePlaceholder": "fr",
+      "translation": "Message in {locale}",
+      "addTranslation": "Add a language",
+      "removeTranslation": "Remove {locale}",
+      "after": "After the last follow-up",
+      "afterNothing": "Leave the ticket waiting",
+      "afterSolveNow": "Solve the ticket as it's sent",
+      "afterSolveLater": "Solve the ticket later",
+      "solveDays": "days later, if nobody replied",
+      "night": "Follow-ups due between 20:00 and 9:00 go at 9:00, in your team's time zone.",
+      "save": "Save changes",
+      "saved": "Saved"
+    },
+    "next": "Follow-up {step} of {of} on {when}",
+    "nextThenSolve": "Follow-up {step} of {of} on {when}, then solved",
+    "solves": "Solved on {when} unless the customer replies",
+    "off": "Follow-ups are off for this ticket",
+    "stopped": "Follow-ups stopped: {reason}.",
+    "change": "Change",
+    "reset": "Back to schedule",
+    "turnOff": "Turn off",
+    "turnOn": "Turn on",
+    "changeTitle": "Change the next follow-up",
+    "changeDescription": "It goes at this time unless the customer writes or your team replies first.",
+    "save": "Save",
+    "sent": "Follow-up {step} of {of}, sent automatically",
+    "reasons": {
+      "reply_window_closed": "the channel's reply window has closed",
+      "no_channel": "this ticket's channel is no longer set up",
+      "no_recipient": "the customer has no address on this channel",
+      "too_long": "the message is longer than this channel allows"
+    },
+    "events": {
+      "skipped": "Follow-up {step} wasn't sent: {reason}",
+      "off": "{actor} turned follow-ups off",
+      "on": "{actor} turned follow-ups on",
+      "moved": "{actor} moved the next follow-up to {when}",
+      "reset": "{actor} put the next follow-up back on schedule",
+      "solved": "Solved: no reply to the follow-ups"
+    }
   },
   "ai": {
     "urgencyLabel": "Urgency:",

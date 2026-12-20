@@ -16,6 +16,7 @@ const LINKS = [
   { href: BASE, label: "Inbox" },
   { href: `${BASE}/insights`, label: "Insights" },
   { href: `${BASE}/ai`, label: "AI" },
+  { href: `${BASE}/follow-ups`, label: "Follow-ups" },
 ];
 
 /** The layout of the agent's screens: data fetching and the links between them. */

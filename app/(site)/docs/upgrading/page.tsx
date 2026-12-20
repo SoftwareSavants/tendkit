@@ -17,6 +17,7 @@ export default function Upgrading() {
         { id: "see-what-changed", title: "See what changed" },
         { id: "keep-diffs-small", title: "Keep diffs small" },
         { id: "schema-changes", title: "Schema changes" },
+        { id: "follow-ups", title: "Taking follow-ups" },
         { id: "send-later", title: "Taking send later" },
         { id: "reply-from-the-alert", title: "Taking reply from the alert" },
         { id: "proactive", title: "Taking Proactive and self-serve" },
@@ -68,9 +69,48 @@ export default function Upgrading() {
         <code>support_agent_tokens</code> table; it ships with the store), <code>0011_alerts.sql</code> for alerts
         that wait for Copilot&apos;s draft (three columns and an index on <code>support_ticket_insights</code>) and{" "}
         <code>0012_scheduled_replies.sql</code> for <Link href="/docs/service#send-later">send later</Link> (the{" "}
-        <code>support_scheduled_replies</code> table; it ships with the store). Apply the migration before you deploy
-        the updated code.
+        <code>support_scheduled_replies</code> table; it ships with the store) and{" "}
+        <code>0013_follow_ups.sql</code> for <Link href="/docs/service#follow-ups">follow-ups</Link> (the{" "}
+        <code>support_settings</code> and <code>support_follow_ups</code> tables; it ships with the store). Apply the
+        migration before you deploy the updated code.
       </p>
+
+      <H2 id="follow-ups">Taking follow-ups</H2>
+      <p>
+        Apply <code>0013_follow_ups.sql</code> and take the new core file <code>follow-ups.ts</code> (the{" "}
+        <code>support</code> item), which <code>service.ts</code> and the store import. Follow-ups start off, go out
+        from <code>runScheduled</code>, and need no AI. If you changed or replaced any of these, check them:
+      </p>
+      <ul>
+        <li>
+          <strong>Your own <code>SupportStore</code>.</strong> Add the methods under &quot;Follow-ups&quot; in{" "}
+          <code>store.ts</code>: <code>getFollowUpSettings</code>, <code>saveFollowUpSettings</code>,{" "}
+          <code>getFollowUps</code>, <code>startFollowUp</code>, <code>updateFollowUp</code>,{" "}
+          <code>claimFollowUp</code>, <code>finishFollowUp</code>, <code>clearFollowUpTimes</code> and{" "}
+          <code>listFollowUpCandidates</code>. <code>claimFollowUp</code> must be one conditional update, so only one
+          caller gets a step.
+        </li>
+        <li>
+          <strong>Your <code>notify</code>.</strong> <code>ticket.solved_by_follow_ups</code> is new. The built-in alerts
+          don&apos;t email it.
+        </li>
+        <li>
+          <strong>Your <code>timeZone</code>.</strong> A follow-up due between 20:00 and 9:00 there goes at 9:00. Set it
+          to your team&apos;s if you left it at UTC.
+        </li>
+        <li>
+          <strong>Your API.</strong> <code>TicketDetail</code> gains <code>followUp</code>, <code>TicketListItem</code>{" "}
+          gains <code>followUpAt</code>, and the timeline has three new event types: <code>follow_up_sent</code>,{" "}
+          <code>follow_up_skipped</code> and <code>follow_ups_changed</code>. If you don&apos;t use{" "}
+          <code>createSupportHandler</code>, add <code>getFollowUpSettings</code>, <code>updateFollowUpSettings</code>{" "}
+          and <code>setFollowUp</code> to your client, with the signed-in agent&apos;s id as <code>agentId</code>.
+        </li>
+        <li>
+          <strong>The screens.</strong> One new file, <code>follow-ups.tsx</code>, used by the ticket and the inbox, and{" "}
+          <code>SendAtDialog</code> in <code>send-later.tsx</code> is now exported. Mount{" "}
+          <code>SupportFollowUpSettings</code> where your team keeps its settings.
+        </li>
+      </ul>
 
       <H2 id="send-later">Taking send later</H2>
       <p>

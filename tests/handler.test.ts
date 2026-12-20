@@ -409,6 +409,62 @@ describe("send later over the route", () => {
   });
 });
 
+describe("follow-ups over the route", () => {
+  it("save the team's settings and change a ticket's, as the signed-in agent, with every field checked", async () => {
+    const t = await setup();
+    const app = mount(t.support);
+    const daniel = app.inbox("agent_a");
+    const priya = app.inbox("agent_k");
+    expect(await daniel.getFollowUpSettings!()).toMatchObject({ enabled: false, started: false, solveAfterDays: 0 });
+
+    const steps = [{ days: 3, text: "Hi {name}, any news?" }, { days: 4, text: "Hi {name}, closing this for now.", translations: [{ locale: "fr", text: "Bonjour {name}, nous fermons cette demande." }] }];
+    // Fields the route doesn't know, such as who is saving, are dropped: Daniel is signed in.
+    expect(await read(await app.handler(call("agent/updateFollowUpSettings", { enabled: true, steps, solveAfterDays: 2, agentId: "agent_k", updatedBy: "agent_k" })))).toEqual({
+      status: 200,
+      body: {
+        enabled: true,
+        started: false,
+        steps: [
+          { days: 3, text: "Hi {name}, any news?", translations: [] },
+          { days: 4, text: "Hi {name}, closing this for now.", translations: [{ locale: "fr", text: "Bonjour {name}, nous fermons cette demande." }] },
+        ],
+        solveAfterDays: 2,
+      },
+    });
+    expect(await priya.getFollowUpSettings!()).toMatchObject({ enabled: true, solveAfterDays: 2 });
+
+    const ticketId = await receive(t);
+    t.advance(HOUR);
+    await daniel.reply({ ticketId, text: "Could you send the payout reference?", attachmentIds: [], status: "waiting" });
+    expect((await daniel.listTickets({ status: "waiting", page: 1, pageSize: 25 })).items[0]).toMatchObject({ id: ticketId, followUpAt: "2026-11-06T10:00:00.000Z" });
+    expect((await daniel.getTicket(ticketId)).followUp).toMatchObject({ next: { action: "send", step: 1, of: 2, at: "2026-11-06T10:00:00.000Z" }, off: false });
+
+    // Priya moves the next one, then turns them off; the events are hers, whatever the body says.
+    expect(await priya.setFollowUp!({ ticketId, at: new Date("2026-11-05T15:00:00Z") })).toMatchObject({ changed: true, next: { step: 1, at: "2026-11-05T15:00:00.000Z" } });
+    expect(await read(await app.handler(call("agent/setFollowUp", { ticketId, off: true, agentId: "agent_a" }, { as: "agent_k" })))).toMatchObject({ status: 200, body: { off: true, next: null } });
+    expect((await t.store.listEvents(ticketId)).filter((e) => e.type === "follow_ups_changed").map((e) => e.actorId)).toEqual(["agent_k", "agent_k"]);
+    expect((await t.store.getFollowUps([ticketId]))[0]).toMatchObject({ off: true, changedBy: "agent_k" });
+
+    const refused: [string, unknown, string][] = [
+      ["agent/updateFollowUpSettings", { steps: [{ days: 31, text: "Hi." }] }, '"steps[0].days" must be a whole number from 1 to 30.'],
+      ["agent/updateFollowUpSettings", { steps: [...steps, ...steps] }, '"steps" can have at most 3 items.'],
+      ["agent/updateFollowUpSettings", { steps: [{ days: 2 }] }, 'Missing "steps[0].text".'],
+      ["agent/updateFollowUpSettings", { steps: [{ days: 2, text: "Hi.", translations: [{ locale: "", text: "Salut." }] }] }, '"steps[0].translations[0].locale" can\'t be empty.'],
+      ["agent/updateFollowUpSettings", { enabled: "yes" }, '"enabled" must be true or false.'],
+      ["agent/updateFollowUpSettings", { solveAfterDays: -1 }, '"solveAfterDays" must be a whole number from 0 to 30.'],
+      ["agent/updateFollowUpSettings", { steps: [] }, "Add at least one follow-up."],
+      ["agent/setFollowUp", { ticketId: "42" }, '"ticketId" must be a UUID.'],
+      ["agent/setFollowUp", { ticketId, at: "next week" }, '"at" must be an ISO 8601 date, such as 2026-11-03T09:00:00Z.'],
+      ["agent/setFollowUp", { ticketId, off: "no" }, '"off" must be true or false.'],
+    ];
+    for (const [path, body, message] of refused) {
+      expect(await read(await app.handler(call(path, body))), `${path} ${JSON.stringify(body)}`).toEqual({ status: 400, body: { error: { code: "invalid", message } } });
+    }
+    expect((await read(await app.handler(call("agent/getFollowUpSettings", undefined, { as: null })))).status).toBe(401);
+    expect((await read(await app.handler(call("agent/getFollowUpSettings", undefined, { as: "usr_emma" })))).status).toBe(403);
+  });
+});
+
 describe("downloads from diskStorage", () => {
   let directory: string;
   beforeEach(() => {

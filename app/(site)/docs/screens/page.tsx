@@ -55,6 +55,7 @@ export default function Screens() {
         { id: "provider-props", title: "Provider props" },
         { id: "writing-first", title: "Writing first" },
         { id: "send-later", title: "Send later" },
+        { id: "follow-ups", title: "Follow-ups" },
         { id: "ai", title: "AI" },
         { id: "translations", title: "Translations" },
       ]}
@@ -138,6 +139,30 @@ export default function Screens() {
           { name: "editScheduledReply", type: "({ id, text?, sendAt? }) => Promise<{ id, sendAt }>", description: "support.editScheduledReply. Adds Edit." },
           { name: "sendScheduledReply", type: "({ id }) => Promise<unknown>", description: "support.sendScheduledReply. Adds Send now." },
           { name: "cancelScheduledReply", type: "({ id }) => Promise<unknown>", description: "support.cancelScheduledReply. Adds Cancel." },
+        ]}
+      />
+
+      <H2 id="follow-ups">Follow-ups</H2>
+      <p>
+        Mount <code>SupportFollowUpSettings</code> from <code>follow-ups.tsx</code> where your team keeps its
+        settings, next to <code>SupportAiSettings</code> or on a page of its own (the starter&apos;s is at{" "}
+        <code>/inbox/follow-ups</code>). It switches follow-ups on for replies and for conversations your team started,
+        and edits each step: its days, its text with {"{name}"}, {"{agent}"} and {"{ticket}"}, its text in other
+        languages, and what happens after the last. It works without AI.
+      </p>
+      <p>
+        A ticket whose follow-ups are coming shows, after its conversation, &quot;Follow-up 1 of 2 on Thu 10:00&quot;
+        with Change (a date and time, in the browser&apos;s time zone) and Turn off; one turned off shows Turn on, and
+        one whose follow-ups stopped says why. A follow-up on the timeline is marked &quot;Follow-up 1 of 2, sent
+        automatically&quot;, for agents only, and the inbox marks the ticket &quot;Follow-up&quot; with the time.{" "}
+        <code>createSupportClient</code> has the three methods; leave them off your own client and none of it shows,
+        apart from the marks.
+      </p>
+      <Props
+        rows={[
+          { name: "getFollowUpSettings", type: "() => Promise<FollowUpSettings>", description: "support.getFollowUpSettings." },
+          { name: "updateFollowUpSettings", type: "(Partial<FollowUpSettings>) => Promise<FollowUpSettings>", description: "support.updateFollowUpSettings with your signed-in agent's id. Decide on your server who may call it." },
+          { name: "setFollowUp", type: "({ ticketId, off?, at? }) => Promise<FollowUp | null>", description: "support.setFollowUp with your signed-in agent's id. Adds Change, Turn off and Turn on." },
         ]}
       />
 

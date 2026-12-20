@@ -5,6 +5,7 @@ import {
   desc,
   eq,
   exists,
+  gt,
   gte,
   ilike,
   inArray,
@@ -19,7 +20,7 @@ import {
 } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { SupportStore, TicketCounts } from "../store";
-import type { AgentToken, Attachment, Contact, Identity, Message, ScheduledReply, Ticket, TicketEvent } from "../types";
+import type { AgentToken, Attachment, Contact, FollowUpState, Identity, Message, ScheduledReply, Ticket, TicketEvent } from "../types";
 import {
   supportAgentTokens,
   supportAttachments,
@@ -27,9 +28,11 @@ import {
   supportContactIdentities,
   supportContacts,
   supportEvents,
+  supportFollowUps,
   supportMessages,
   supportReads,
   supportScheduledReplies,
+  supportSettings,
   supportTickets,
 } from "./schema";
 import { periodBreakdown, periodTotals } from "./stats";
@@ -506,8 +509,126 @@ export function createPostgresStore(db: Db): SupportStore {
         .limit(limit);
       return rows.map(toScheduledReply);
     },
+
+    async getFollowUpSettings() {
+      const [row] = await db.select({ followUps: supportSettings.followUps }).from(supportSettings).where(eq(supportSettings.id, "default")).limit(1);
+      return row?.followUps ?? null;
+    },
+
+    async saveFollowUpSettings(settings, by, at) {
+      await db
+        .insert(supportSettings)
+        .values({ id: "default", followUps: settings, updatedBy: by, updatedAt: at })
+        .onConflictDoUpdate({ target: supportSettings.id, set: { followUps: settings, updatedBy: by, updatedAt: at } });
+    },
+
+    async getFollowUps(ticketIds) {
+      if (!ticketIds.length) return [];
+      const rows = await db.select().from(supportFollowUps).where(inArray(supportFollowUps.ticketId, ticketIds));
+      return rows.map(toFollowUp);
+    },
+
+    async startFollowUp(ticketId, baseAt, at) {
+      const f = supportFollowUps;
+      await db
+        .insert(f)
+        .values({ ticketId, baseAt, step: 0, updatedAt: at })
+        .onConflictDoUpdate({
+          target: f.ticketId,
+          set: { baseAt, step: 0, lastSentAt: null, dueAt: null, nextAt: null, stopped: null, updatedAt: at },
+          // Only a row counting from an older message: a run that read the ticket before a follow-up went out can't undo it.
+          setWhere: and(eq(f.state, "idle"), or(and(isNull(f.lastSentAt), lt(f.baseAt, baseAt)), lt(f.lastSentAt, baseAt))),
+        });
+      const [row] = await db.select().from(f).where(eq(f.ticketId, ticketId)).limit(1);
+      return row && row.state === "idle" ? toFollowUp(row) : null;
+    },
+
+    async updateFollowUp(ticketId, patch, at, where = {}) {
+      const f = supportFollowUps;
+      const [row] = await db
+        .update(f)
+        .set({ ...patch, updatedAt: at })
+        .where(
+          and(
+            eq(f.ticketId, ticketId),
+            where.baseAt ? eq(f.baseAt, where.baseAt) : undefined,
+            where.step !== undefined ? eq(f.step, where.step) : undefined,
+            where.idle ? eq(f.state, "idle") : undefined
+          )
+        )
+        .returning();
+      return row ? toFollowUp(row) : null;
+    },
+
+    async claimFollowUp(ticketId, expect, at) {
+      const f = supportFollowUps;
+      const [row] = await db
+        .update(f)
+        .set({ state: "sending", claimedAt: at })
+        .where(and(eq(f.ticketId, ticketId), eq(f.baseAt, expect.baseAt), eq(f.step, expect.step), eq(f.state, "idle")))
+        .returning();
+      return row ? toFollowUp(row) : null;
+    },
+
+    async finishFollowUp(ticketId, patch, at) {
+      const f = supportFollowUps;
+      await db
+        .update(f)
+        .set({ ...patch, state: "idle", claimedAt: null, updatedAt: at })
+        .where(and(eq(f.ticketId, ticketId), eq(f.state, "sending")));
+    },
+
+    async clearFollowUpTimes() {
+      await db.update(supportFollowUps).set({ nextAt: null }).where(isNotNull(supportFollowUps.nextAt));
+    },
+
+    async listFollowUpCandidates(query) {
+      const t = supportTickets;
+      const f = supportFollowUps;
+      if (!query.replies && !query.started) return [];
+      const rows = await db
+        .select({ ticket: t, followUp: f })
+        .from(t)
+        .leftJoin(f, eq(f.ticketId, t.id))
+        .where(
+          and(
+            eq(t.status, "waiting"),
+            isNotNull(t.lastOutboundAt),
+            or(isNull(t.lastInboundAt), lt(t.lastInboundAt, t.lastOutboundAt)),
+            query.replies && query.started ? undefined : query.replies ? isNotNull(t.lastInboundAt) : isNull(t.lastInboundAt),
+            or(isNull(f.ticketId), eq(f.off, false)),
+            or(
+              // A reply from the team that no row counts from yet.
+              and(
+                or(isNull(f.ticketId), and(isNull(f.lastSentAt), gt(t.lastOutboundAt, f.baseAt)), gt(t.lastOutboundAt, f.lastSentAt)),
+                lte(t.lastOutboundAt, query.freshBefore)
+              ),
+              // The next step of the sequence a row counts.
+              and(
+                eq(f.state, "idle"),
+                isNull(f.stopped),
+                lt(f.step, query.maxStep),
+                or(and(isNull(f.lastSentAt), lte(t.lastOutboundAt, f.baseAt)), lte(t.lastOutboundAt, f.lastSentAt)),
+                or(
+                  lte(f.nextAt, query.now),
+                  and(isNull(f.nextAt), lte(f.dueAt, query.now)),
+                  and(isNull(f.nextAt), isNull(f.dueAt), or(and(isNull(f.lastSentAt), lte(f.baseAt, query.gapBefore)), lte(f.lastSentAt, query.gapBefore)))
+                )
+              ),
+              and(eq(f.state, "sending"), lt(f.claimedAt, query.staleBefore))
+            )
+          )
+        )
+        .orderBy(asc(t.lastOutboundAt))
+        .limit(query.limit);
+      return rows.map((row) => ({ ticket: row.ticket as Ticket, followUp: row.followUp ? toFollowUp(row.followUp) : null }));
+    },
   };
   return store;
+}
+
+function toFollowUp(row: typeof supportFollowUps.$inferSelect): FollowUpState {
+  return { ...row, stopped: row.stopped as FollowUpState["stopped"], state: row.state as FollowUpState["state"] };
 }
 
 function toScheduledReply(row: typeof supportScheduledReplies.$inferSelect): ScheduledReply {

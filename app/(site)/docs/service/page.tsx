@@ -56,6 +56,24 @@ export const storage: AttachmentStorage = {
   },
 };`;
 
+const FOLLOW_UPS = `await support.updateFollowUpSettings({
+  agentId: agent.id,
+  enabled: true,
+  steps: [
+    {
+      days: 3,
+      text: "Hi {name}, I wanted to check in on this. Is there anything else we can help with?",
+      translations: [{ locale: "fr", text: "Bonjour {name}, je reviens vers vous : pouvons-nous vous aider avec autre chose ?" }],
+    },
+    {
+      days: 4,
+      text: "Hi {name}, we haven't heard back, so we'll close this request for now. If you still need help, just reply to this message.",
+      translations: [],
+    },
+  ],
+  solveAfterDays: 0, // solved as the last one goes
+});`;
+
 export default function Service() {
   return (
     <DocsShell
@@ -68,6 +86,7 @@ export default function Service() {
         { id: "automatic-replies", title: "Automatic replies" },
         { id: "methods", title: "Methods" },
         { id: "send-later", title: "Send later" },
+        { id: "follow-ups", title: "Follow-ups" },
         { id: "errors", title: "Errors" },
       ]}
     >
@@ -96,7 +115,7 @@ export default function Service() {
           { name: "replyAll", type: "boolean", default: "true", description: "Replies copy everyone else on the latest email, minus your addresses and your team. Agents can change it per reply." },
           { name: "reopenWindowDays", type: "number", default: "14", description: "A reply within this many days reopens a solved ticket; later replies open a new one that links back." },
           { name: "maxAttachmentBytes", type: "number", default: "25 MB", description: "Larger inbound files are skipped; larger uploads are refused." },
-          { name: "timeZone", type: "string", default: '"UTC"', description: <>The IANA time zone, such as &quot;America/New_York&quot;, that an emailed &quot;send at 9&quot; is read in for agents without a <code>timeZone</code> in your directory. See <a href="#send-later">Send later</a>.</> },
+          { name: "timeZone", type: "string", default: '"UTC"', description: <>Your team&apos;s IANA time zone, such as &quot;America/New_York&quot;. An emailed &quot;send at 9&quot; is read in it for agents without a <code>timeZone</code> in your directory (see <a href="#send-later">Send later</a>), and a follow-up due between 20:00 and 9:00 there waits until 9:00 (see <a href="#follow-ups">Follow-ups</a>).</> },
           { name: "ai", type: "supportAi({ model, store, … })", description: <>Optional triage, summaries and suggested replies. See <Link href="/docs/ai">AI</Link>.</> },
           { name: "now", type: "() => Date", description: "For tests." },
           { name: "log", type: "(level, message, data) => void", default: "console", description: "Where warnings and errors go." },
@@ -132,6 +151,7 @@ export default function Service() {
           { name: "ticket.redrafted", type: "{ ticket, message, contact, suggestion, agentId, replyAddresses }", description: "For agentId only: Copilot drafted again with the answers they emailed from an alert. Nothing was sent to the customer." },
           { name: "reply.not_sent", type: "{ ticket, agentId, reason, noted, via, error, from, command? }", description: "For agentId only, at their address from your directory, never at from: what was emailed to an alert's address, or a reply they scheduled (via \"scheduled\"), didn't reach the customer. reason says why, including wrong_sender, unverified and expired for mail that couldn't be trusted; from is the address it came from (null for emailed answers handled later and for scheduled replies); noted is true when their words were kept as an internal note; command is the \"send at …\" line when reason is unclear because of it." },
           { name: "reply.scheduled", type: "{ ticket, agentId, scheduledReply, timeZone }", description: "For agentId only: their email to an alert's address scheduled a reply. scheduledReply.sendAt is when it goes; timeZone is the one the time was read in, to show it." },
+          { name: "ticket.solved_by_follow_ups", type: "{ ticket, followUps }", description: "The customer stayed quiet through the ticket's follow-ups and the sequence solved it. followUps is how many went out. emailAlerts doesn't email it." },
         ]}
       />
       <p>
@@ -156,11 +176,12 @@ export default function Service() {
       <Props
         rows={[
           { name: "handleWebhook", type: "(channelId, request) => Response", description: <>For your webhook route. See <Link href="/docs/webhooks">Webhooks</Link>.</> },
-          { name: "runScheduled", type: "() => Promise<summary>", description: "Polls channels, renews subscriptions, sends scheduled replies that are due, fails sends that never finished, removes alert reply addresses older than 90 days (they work for 30). With AI, also retries answers emailed to an alert, sends alerts that waited five minutes for their draft, handles queued messages, the daily knowledge sync and memory review, held Autopilot replies, the spike check, and outreach that is waiting to be drafted or due to send." },
+          { name: "runScheduled", type: "() => Promise<summary>", description: "Polls channels, renews subscriptions, sends scheduled replies and follow-ups that are due, fails sends that never finished, removes alert reply addresses older than 90 days (they work for 30). With AI, also retries answers emailed to an alert, sends alerts that waited five minutes for their draft, handles queued messages, the daily knowledge sync and memory review, held Autopilot replies, the spike check, and outreach that is waiting to be drafted or due to send." },
           { name: "ingest", type: "(channelId, event)", description: "Feed an event directly, for tests or custom transports." },
           { name: "listTickets / getTicket / counts", type: "", description: "What the inbox and ticket screens read. getTicket includes accountFacts from your directory's describeCustomer." },
           { name: "reply / retry / addNote", type: "", description: "Send a reply (status and attachments included), retry a failed one, or add an internal note." },
           { name: "scheduleReply / editScheduledReply / sendScheduledReply / cancelScheduledReply", type: "", description: <>A reply that waits for a better time. See <a href="#send-later">Send later</a>.</> },
+          { name: "getFollowUpSettings / updateFollowUpSettings / setFollowUp", type: "", description: <>Follow-ups to customers who went quiet, and a ticket&apos;s own. See <a href="#follow-ups">Follow-ups</a>.</> },
           { name: "startTicket", type: "({ to, text, agentId, channelId?, customerId?, cc?, subject?, attachmentIds? }) => { ticket, message }", description: <>Opens a ticket by writing to a customer first: Waiting on customer, assigned to the agent, sent like a reply. <code>to</code> is <code>{"{ contactId }"}</code> or <code>{"{ address, name? }"}</code>. See <Link href="/docs/proactive#start-a-conversation">Start a conversation</Link>.</> },
           { name: "listChannels", type: "() => { id, kind, address, identityKind, capabilities, startBlockedReason, default }[]", description: <>Your channels, with whether your team can write first on each (<code>startBlockedReason</code> is null, &quot;needs_template&quot; or &quot;not_supported&quot;) and which one a new conversation uses by default.</> },
           { name: "listContacts", type: "({ customerId?, search?, limit? }) => { id, name, identities, customer }[]", description: "A customer's people, or the people matching a search: who a new conversation can go to. Blocked people are left out. Empty without a customer or a search; limit defaults to 20, at most 50." },
@@ -208,6 +229,58 @@ export default function Service() {
         <code>&quot;sending&quot;</code>, and it can&apos;t be changed. Agents can also schedule from the alert email:
         see <a href="/docs/email#send-later">Send later by email</a>.
       </p>
+
+      <H2 id="follow-ups">Follow-ups</H2>
+      <p>
+        When a ticket waits on the customer and they go quiet, the inbox can follow up for your team: up to three
+        messages, each a number of days after the one before, and then, if you choose, solve the ticket. It works
+        without AI. The settings are your team&apos;s, kept in the core store, and start off.
+      </p>
+      <Code title="Two follow-ups, then solve" lang="ts" code={FOLLOW_UPS} />
+      <Props
+        rows={[
+          { name: "enabled", type: "boolean", default: "false", description: "Tickets waiting on the customer after a reply from your team." },
+          { name: "started", type: "boolean", default: "false", description: "Conversations your team started (startTicket, outreach) that the receiver never answered." },
+          { name: "steps", type: "{ days, text, translations }[]", required: true, description: "One to three. days (1 to 30) counts from your team's previous message: the reply for the first, the follow-up before it for the others. text may hold {name} (the customer's first name), {agent} (the first name it's signed with) and {ticket} (the subject); a placeholder with nothing to fill it goes, with the space before it. translations: { locale, text }[]; the contact's locale picks one (pt-BR, then pt), anyone else gets text." },
+          { name: "solveAfterDays", type: "number | null", default: "0", description: "After the last step: null leaves the ticket waiting, 0 solves it as the last follow-up goes, 1 to 30 solves it that many days later if nobody replied." },
+        ]}
+      />
+      <p>
+        <code>runScheduled</code> sends what is due through the same path as Autopilot&apos;s replies: from your team
+        (no author), to whoever a reply goes to with its copies, threaded in the conversation, signed on email like the
+        agent on the ticket (its assignee, else the agent who wrote last). It goes only on tickets in Waiting with a last
+        message from your team, counting from it, and never while a reply is scheduled on the ticket: once that goes,
+        they count from it. A message from the customer moves the ticket to Open and stops them; any reply from your
+        team starts again at the first step. A step due between 20:00 and 9:00 in your <code>timeZone</code> waits until
+        9:00. Each step is claimed before it is sent, so two runs that overlap never both send it, and a step is never
+        sent twice: one the channel didn&apos;t take stays on the ticket marked failed, to retry, and the ticket
+        isn&apos;t solved then. When a step can&apos;t go (the channel&apos;s reply window has closed, as WhatsApp&apos;s
+        24 hours, the channel is gone, there is no address, or the text is too long), nothing is sent, the ticket says
+        why once, and its follow-ups stop until your team replies again.
+      </p>
+      <Props
+        rows={[
+          { name: "getFollowUpSettings", type: "() => FollowUpSettings", description: "As saved, else the defaults: off, with two steps (3 days, then 4) ready to switch on." },
+          { name: "updateFollowUpSettings", type: "({ agentId, enabled?, started?, steps?, solveAfterDays? }) => FollowUpSettings", description: "What's given replaces what's saved. Refused with a message when a step has no text, there are more than three, or days are out of range. Every ticket's next follow-up is worked out again." },
+          { name: "setFollowUp", type: "({ ticketId, agentId, off?, at? }) => FollowUpView | null", description: "off: turns them off on this ticket, through any later reply, until someone turns them on. at: when the next one goes, within 30 days, instead of the schedule; null goes back to it. A new reply from your team forgets at. Each change is an event on the ticket." },
+        ]}
+      />
+      <p>
+        <code>getTicket</code> returns <code>followUp</code>, null when your settings send none for a ticket like it:{" "}
+        <code>next</code> (<code>{"{ action: \"send\", step, of, at, solve }"}</code> or{" "}
+        <code>{"{ action: \"solve\", at }"}</code>, or null), <code>off</code>, <code>changed</code> (an agent chose{" "}
+        <code>at</code>), <code>stopped</code> (why), <code>sent</code> and <code>held</code> (a reply is scheduled).{" "}
+        <code>listTickets</code> gives each ticket <code>followUpAt</code>. On the timeline, a follow-up is a message with
+        no author and a <code>follow_up_sent</code> event (<code>messageId</code>, <code>step</code>, <code>of</code>); a
+        step that couldn&apos;t go is <code>follow_up_skipped</code>, an agent&apos;s change{" "}
+        <code>follow_ups_changed</code>, and solving a <code>status_changed</code> event with no actor and{" "}
+        <code>by: &quot;follow_ups&quot;</code>. Then <code>notify</code> gets <code>ticket.solved_by_follow_ups</code>.
+        Follow-ups need <code>0013_follow_ups.sql</code>: see <Link href="/docs/upgrading">Upgrading</Link>.
+      </p>
+      <Callout title="Not yet: follow-ups Copilot writes">
+        Each step is a template your team writes. Drafting a step from the conversation with Copilot, held for an
+        agent to approve, is planned and not built.
+      </Callout>
 
       <H2 id="errors">Errors</H2>
       <p>

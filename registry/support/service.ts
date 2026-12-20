@@ -35,6 +35,18 @@ import type { SupportStore, TicketQuery } from "./store";
 import { DAY_MS, dayCount, daySeries, previousPeriod, type Spike, type SupportStats } from "./insights";
 import type { AskResult, SignalInput, SignalResult } from "./proactive";
 import { SCHEDULE_HORIZON_DAYS, isTimeZone, parseSendLater } from "./schedule";
+import {
+  FOLLOW_UP_DEFAULTS,
+  checkFollowUpSettings,
+  fillFollowUp,
+  followUpKind,
+  followUpSequence,
+  followUpTemplate,
+  planFollowUp,
+  type FollowUpPlan,
+  type FollowUpSettings,
+} from "./follow-ups";
+import type { FollowUpPatch } from "./store";
 import type {
   AccountFact,
   Address,
@@ -46,6 +58,8 @@ import type {
   Contact,
   CustomerSummary,
   DeliveryStatus,
+  FollowUpState,
+  FollowUpStop,
   Identity,
   Message,
   ScheduledReply,
@@ -298,7 +312,13 @@ export type SupportNotification =
    * For `agentId` only: their email to an alert's address scheduled a reply ("send tomorrow at 9").
    * `timeZone`: the agent's, which the time was read in.
    */
-  | { type: "reply.scheduled"; ticket: Ticket; agentId: string; scheduledReply: ScheduledReply; timeZone: string };
+  | { type: "reply.scheduled"; ticket: Ticket; agentId: string; scheduledReply: ScheduledReply; timeZone: string }
+  /**
+   * The customer stayed quiet through the ticket's follow-ups, and the sequence solved it (see
+   * `FollowUpSettings.solveAfterDays`). `followUps`: how many went out. The built-in alerts don't
+   * email it.
+   */
+  | { type: "ticket.solved_by_follow_ups"; ticket: Ticket; followUps: number };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyAiPlugin = SupportAiPlugin<any>;
@@ -353,8 +373,9 @@ export type SupportOptions<Ai extends AnyAiPlugin | undefined = AnyAiPlugin | un
   reopenWindowDays?: number;
   maxAttachmentBytes?: number;
   /**
-   * The time zone "send at 9" and "send tomorrow" are read in, for agents without a `timeZone` in
-   * your directory. IANA, such as "America/New_York". Default "UTC".
+   * Your team's time zone, IANA, such as "America/New_York". Default "UTC". "send at 9" and "send
+   * tomorrow" are read in it, for agents without a `timeZone` in your directory, and follow-ups due
+   * at night (20:00 to 9:00 there) wait until 9:00.
    */
   timeZone?: string;
   /** Copilot: `supportAi({ model, store, … })` from `ai.ts`. Leave it out and nothing changes. */
@@ -377,6 +398,24 @@ export type TicketListItem = Ticket & {
   draftReady: boolean;
   /** When the soonest reply scheduled on it goes out, or null: someone has answered already. */
   scheduledAt: Date | null;
+  /** When its next follow-up goes out, or null when none will. */
+  followUpAt: Date | null;
+};
+
+/** Where a ticket's follow-ups stand, for the ticket's screen. */
+export type FollowUpView = {
+  /** What happens next and when, or null when nothing will: it isn't waiting on the customer, they're off, they stopped or they all went. */
+  next: FollowUpPlan | null;
+  /** An agent turned follow-ups off on this ticket. */
+  off: boolean;
+  /** An agent chose when the next one goes. */
+  changed: boolean;
+  /** Why they stopped after the team's latest reply. */
+  stopped: FollowUpStop | null;
+  /** Follow-ups sent since the team's latest reply. */
+  sent: number;
+  /** A reply is scheduled on the ticket: follow-ups wait for it, then count from it. */
+  held: boolean;
 };
 
 /** A scheduled reply, with who wrote it and its files, as the ticket shows it. */
@@ -408,6 +447,8 @@ export type TicketDetail = {
   suggestion: SuggestionView | null;
   /** Replies scheduled to go out later, soonest first. They come after everything on the timeline. */
   scheduledReplies: ScheduledReplyView[];
+  /** Its follow-ups, or null when the team's settings don't send any for a ticket like this one. */
+  followUp: FollowUpView | null;
 };
 
 export type PortalTicket = Pick<
@@ -434,6 +475,8 @@ const ANSWER_ATTEMPTS = 3;
 const ANSWER_RETRY_MS = 2 * 60_000;
 /** A scheduled reply claimed this long ago whose send never finished: checked, then sent or let go. */
 const SCHEDULED_STALE_MS = 10 * 60_000;
+/** The same for a follow-up. */
+const FOLLOW_UP_STALE_MS = 10 * 60_000;
 /** Subjects out-of-office replies give themselves. */
 const AUTOMATIC_SUBJECT = /^(?:automatic reply|auto[- ]?reply|out of (?:the )?office|réponse automatique|absent\b|abwesenheitsnotiz|respuesta automática|رد تلقائي)/i;
 const DELIVERY_ORDER: Record<DeliveryStatus, number> = { queued: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
@@ -1998,7 +2041,223 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     return "held" as const;
   }
 
-  /** A reply that goes out with no agent behind it. Only Autopilot calls this, after its own checks. */
+  // ---------------------------------------------------------------- follow-ups
+
+  /** The team's follow-up settings: as saved, else the defaults, which are off. */
+  async function getFollowUpSettings(): Promise<FollowUpSettings> {
+    return (await store.getFollowUpSettings()) ?? FOLLOW_UP_DEFAULTS;
+  }
+
+  /**
+   * Changes the team's follow-up settings: what's given replaces what's saved. Refused when a step
+   * has no text, when there are more than three, or when days are outside 1 to 30. Every ticket's
+   * next follow-up is worked out again from the new settings.
+   */
+  async function updateFollowUpSettings(input: Partial<FollowUpSettings> & { agentId: string }): Promise<FollowUpSettings> {
+    if (!input.agentId) throw new SupportError("forbidden", "Changing follow-ups needs to know who is asking.");
+    const current = await getFollowUpSettings();
+    const checked = checkFollowUpSettings({
+      enabled: input.enabled ?? current.enabled,
+      started: input.started ?? current.started,
+      steps: input.steps ?? current.steps,
+      solveAfterDays: input.solveAfterDays !== undefined ? input.solveAfterDays : current.solveAfterDays,
+    });
+    if ("error" in checked) throw new SupportError("invalid", checked.error);
+    await store.saveFollowUpSettings(checked.settings, input.agentId, now());
+    await store.clearFollowUpTimes();
+    return checked.settings;
+  }
+
+  const applies = (settings: FollowUpSettings, ticket: Ticket) => (followUpKind(ticket) === "reply" ? settings.enabled : settings.started);
+
+  function followUpView(ticket: Ticket, row: FollowUpState | null, settings: FollowUpSettings, scheduled: ScheduledReply[]): FollowUpView | null {
+    if (!applies(settings, ticket)) return null;
+    const sequence = followUpSequence(ticket, row);
+    const current = sequence && !sequence.fresh ? sequence : null;
+    const held = ticket.status === "waiting" && scheduled.length > 0;
+    return {
+      next: held ? null : planFollowUp({ ticket, row, settings, timeZone }),
+      off: row?.off ?? false,
+      changed: Boolean(current?.dueAt),
+      stopped: current?.stopped ?? null,
+      sent: Math.min(current?.step ?? 0, settings.steps.length),
+      held,
+    };
+  }
+
+  /** Each ticket's follow-ups, when the settings send any for it. A store without 0013 applied has none. */
+  async function followUpsFor(tickets: Ticket[], scheduled: Map<string, ScheduledReply[]>) {
+    const views = new Map<string, FollowUpView>();
+    if (!tickets.length) return views;
+    try {
+      const settings = await store.getFollowUpSettings();
+      if (!settings || (!settings.enabled && !settings.started)) return views;
+      const rows = new Map((await store.getFollowUps(tickets.map((t) => t.id))).map((row) => [row.ticketId, row]));
+      for (const ticket of tickets) {
+        const view = followUpView(ticket, rows.get(ticket.id) ?? null, settings, scheduled.get(ticket.id) ?? []);
+        if (view) views.set(ticket.id, view);
+      }
+    } catch (error) {
+      log("warn", "follow-ups couldn't be read (is 0013_follow_ups applied?)", { error: String(error) });
+    }
+    return views;
+  }
+
+  /**
+   * An agent changes a ticket's follow-ups: `off` turns them off (they stay off, whatever is
+   * written next, until someone turns them on), `at` chooses when the next one goes (within 30
+   * days; null goes back to the team's schedule). A new reply from the team forgets `at`.
+   */
+  async function setFollowUp(input: { ticketId: string; agentId: string; off?: boolean; at?: Date | null }): Promise<FollowUpView | null> {
+    if (!input.agentId) throw new SupportError("forbidden", "Changing follow-ups needs to know who is asking.");
+    const ticket = await getTicketOrThrow(input.ticketId);
+    const settings = await getFollowUpSettings();
+    const at = now();
+    const sending = () => new SupportError("invalid", "A follow-up is being sent on this ticket. Try again in a moment.");
+    let [row = null] = await store.getFollowUps([ticket.id]);
+    if (row?.state === "sending") throw sending();
+    // The row counts from the team's latest reply, so a chosen time is for its next follow-up.
+    if (!row || followUpSequence(ticket, row)?.fresh) {
+      row = await store.startFollowUp(ticket.id, ticket.lastOutboundAt ?? ticket.createdAt, at);
+      if (!row) throw sending();
+    }
+    if (input.at) {
+      const plan = planFollowUp({ ticket, row: { ...row, off: input.off ?? row.off, dueAt: null }, settings, timeZone });
+      if (!plan) throw new SupportError("invalid", "No follow-up is coming on this ticket: it isn't waiting on the customer, or follow-ups are off for it.");
+      if (!Number.isFinite(input.at.getTime()) || input.at <= at) throw new SupportError("invalid", "Choose a time in the future.");
+      if (input.at.getTime() - at.getTime() > SCHEDULE_HORIZON_DAYS * DAY) throw new SupportError("invalid", `Choose a time within the next ${SCHEDULE_HORIZON_DAYS} days.`);
+    }
+    const patch: FollowUpPatch = { changedBy: input.agentId };
+    if (input.off !== undefined) patch.off = input.off;
+    // No `nextAt`: the next run works it out again.
+    if (input.at !== undefined) Object.assign(patch, { dueAt: input.at, nextAt: input.at });
+    const updated = await store.updateFollowUp(ticket.id, patch, at, { idle: true });
+    if (!updated) throw sending();
+    if (input.off !== undefined && input.off !== row.off) {
+      await store.insertEvent({ ticketId: ticket.id, type: "follow_ups_changed", actorId: input.agentId, data: { off: input.off }, createdAt: at });
+    }
+    if (input.at !== undefined && (input.at?.getTime() ?? null) !== (row.dueAt?.getTime() ?? null)) {
+      await store.insertEvent({ ticketId: ticket.id, type: "follow_ups_changed", actorId: input.agentId, data: { at: input.at?.toISOString() ?? null }, createdAt: at });
+    }
+    const scheduled = (await scheduledByTicket([ticket.id])).get(ticket.id) ?? [];
+    return followUpView(ticket, updated, settings, scheduled);
+  }
+
+  /**
+   * Sends the follow-ups that are due and solves the tickets whose sequence ends quiet, each once: a
+   * run claims a ticket's next step before acting, so overlapping runs never both do it. Only
+   * tickets waiting on the customer, counted from the team's latest message, after any reply
+   * scheduled on them has gone.
+   */
+  async function sendDueFollowUps() {
+    const counts = { sent: 0, solved: 0, skipped: 0 };
+    const settings = await store.getFollowUpSettings();
+    if (!settings || (!settings.enabled && !settings.started) || !settings.steps.length) return counts;
+    const at = now();
+    const daysAgo = (days: number) => new Date(at.getTime() - days * DAY);
+    const gaps = [...settings.steps.map((s) => s.days), ...(settings.solveAfterDays ? [settings.solveAfterDays] : [])];
+    const candidates = await store.listFollowUpCandidates({
+      now: at,
+      freshBefore: daysAgo(settings.steps[0]!.days),
+      gapBefore: daysAgo(Math.min(...gaps)),
+      staleBefore: new Date(at.getTime() - FOLLOW_UP_STALE_MS),
+      maxStep: settings.steps.length + (settings.solveAfterDays ? 1 : 0),
+      replies: settings.enabled,
+      started: settings.started,
+      limit: 50,
+    });
+    const scheduled = await scheduledByTicket(candidates.map((c) => c.ticket.id));
+    for (const { ticket, followUp } of candidates) {
+      try {
+        const outcome = await followUpTicket(ticket, followUp, settings, scheduled.get(ticket.id) ?? []);
+        if (outcome === "sent" || outcome === "sent_solved") counts.sent++;
+        if (outcome === "solved" || outcome === "sent_solved") counts.solved++;
+        if (outcome === "skipped") counts.skipped++;
+      } catch (error) {
+        log("error", "a follow-up couldn't be sent", { ticketId: ticket.id, error: String(error) });
+      }
+    }
+    return counts;
+  }
+
+  /** One ticket's follow-ups at this run: its next step when it's due, claimed first. */
+  async function followUpTicket(ticket: Ticket, found: FollowUpState | null, settings: FollowUpSettings, scheduled: ScheduledReply[]) {
+    const at = now();
+    if (found?.state === "sending") {
+      // A run that stopped halfway. When the team sent something since its claim, the step counts as gone: it's never sent twice.
+      const went = Boolean(ticket.lastOutboundAt && found.claimedAt && ticket.lastOutboundAt.getTime() >= found.claimedAt.getTime());
+      await store.finishFollowUp(ticket.id, went ? { step: found.step + 1, lastSentAt: ticket.lastOutboundAt, dueAt: null, nextAt: null } : {}, at);
+      return null;
+    }
+    const sequence = followUpSequence(ticket, found);
+    if (!sequence) return null;
+    const row = sequence.fresh ? await store.startFollowUp(ticket.id, sequence.base, at) : found;
+    if (!row) return null;
+    const plan = planFollowUp({ ticket, row, settings, timeZone });
+    if (!plan) return null;
+    const expect = { baseAt: row.baseAt, step: row.step };
+    // A reply scheduled on the ticket goes first. Once it has, the follow-ups count from it.
+    const wait = scheduled[0]?.sendAt ?? (plan.at > at ? plan.at : null);
+    if (wait) {
+      await store.updateFollowUp(ticket.id, { nextAt: wait }, at, { ...expect, idle: true });
+      return null;
+    }
+    const claimed = await store.claimFollowUp(ticket.id, expect, at);
+    if (!claimed) return null;
+    // The ticket as it is now: anything written since it was listed stops this step.
+    const current = await store.getTicket(ticket.id);
+    const still = current ? planFollowUp({ ticket: current, row: claimed, settings, timeZone }) : null;
+    if (!current || !still || followUpSequence(current, claimed)?.fresh || still.action !== plan.action || still.step !== plan.step) {
+      await store.finishFollowUp(ticket.id, {}, at);
+      return null;
+    }
+    if (plan.action === "solve") {
+      await solvedByFollowUps(current, settings.steps.length);
+      await store.finishFollowUp(ticket.id, { step: claimed.step + 1, dueAt: null, nextAt: null }, at);
+      return "solved" as const;
+    }
+
+    const ch = channel(current.channelId);
+    const contact = await store.getContact(current.contactId);
+    const agentId = current.assigneeId ?? (current.previewKind === "outbound" ? current.previewAuthorId : null);
+    const agent = agentId ? ((await agentsById().catch(() => new Map<string, Agent>())).get(agentId) ?? null) : null;
+    const text = contact ? fillFollowUp(followUpTemplate(settings.steps[plan.step - 1]!, contact.locale), { name: contact.name, agent: agent?.name, ticket: current.subject }) : "";
+    const recipient = ch && contact ? recipientsFor(await store.listMessages(current.id, { includeNotes: false }), ch, contact, await teamDirectory()).to : null;
+    const stop: FollowUpStop | null = !ch
+      ? "no_channel"
+      : replyBlockedReason(current, ch)
+        ? "reply_window_closed"
+        : !recipient
+          ? "no_recipient"
+          : ch.capabilities.maxTextLength && text.length > ch.capabilities.maxTextLength
+            ? "too_long"
+            : null;
+    // Signed like a reply: on email, by the agent it's from, else the team.
+    const signature = ch?.kind === "email" ? (agent ? (options.signature ? options.signature(agent) : (agent.name.split(" ")[0] ?? "")) : (options.fromName ?? null)) : null;
+    const message = stop ? null : await sendUnattended({ ticketId: current.id, text, signature });
+    if (!message) {
+      const reason = stop ?? "no_recipient";
+      await store.finishFollowUp(ticket.id, { stopped: reason, nextAt: null }, at);
+      await store.insertEvent({ ticketId: current.id, type: "follow_up_skipped", actorId: null, data: { step: plan.step, of: plan.of, reason }, createdAt: at });
+      log("info", "a follow-up wasn't sent", { ticketId: current.id, step: plan.step, reason });
+      return "skipped" as const;
+    }
+    await store.finishFollowUp(ticket.id, { step: claimed.step + 1, lastSentAt: message.createdAt, dueAt: null, nextAt: null }, at);
+    await store.insertEvent({ ticketId: current.id, type: "follow_up_sent", actorId: null, data: { messageId: message.id, step: plan.step, of: plan.of }, createdAt: message.createdAt });
+    // A follow-up the channel didn't take stays on the ticket, marked failed, to retry. The ticket isn't solved then.
+    if (!plan.solve || message.deliveryStatus === "failed") return "sent" as const;
+    await solvedByFollowUps((await store.getTicket(current.id)) ?? current, plan.of);
+    return "sent_solved" as const;
+  }
+
+  async function solvedByFollowUps(ticket: Ticket, followUps: number) {
+    const at = now();
+    const updated = await store.updateTicket(ticket.id, { status: "solved", solvedAt: at, waitingSince: null });
+    await store.insertEvent({ ticketId: ticket.id, type: "status_changed", actorId: null, data: { from: ticket.status, to: "solved", by: "follow_ups" }, createdAt: at });
+    await safeNotify({ type: "ticket.solved_by_follow_ups", ticket: updated, followUps });
+  }
+
+  /** A reply that goes out with no agent behind it. Autopilot and follow-ups call this, after their own checks. */
   async function sendUnattended(input: { ticketId: string; text: string; signature: string | null }): Promise<Message | null> {
     const text = input.text.trim();
     const ticket = await store.getTicket(input.ticketId);
@@ -2399,6 +2658,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     const reads = await store.getReadTimes(items.map((t) => t.id), viewerId);
     const insights = ai ? await ai.listDetails(items.map((t) => t.id)) : new Map();
     const scheduled = await scheduledByTicket(items.map((t) => t.id));
+    const followUps = await followUpsFor(items.filter((t) => t.status === "waiting"), scheduled);
     const contactsById = new Map(contacts.map((c) => [c.id, c]));
     const customersById = new Map(customers.map((c) => [c.id, c]));
     const list: TicketListItem[] = items.map((ticket) => {
@@ -2414,6 +2674,10 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
         summary: insights.get(ticket.id)?.summary ?? null,
         draftReady: insights.get(ticket.id)?.draftReady ?? false,
         scheduledAt: scheduled.get(ticket.id)?.[0]?.sendAt ?? null,
+        followUpAt: (() => {
+          const next = followUps.get(ticket.id)?.next;
+          return next?.action === "send" ? next.at : null;
+        })(),
       };
     });
     return { items: list, total };
@@ -2445,7 +2709,9 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     const facts = ticket.customerId ? await accountFacts(ticket.customerId) : [];
     const copilot = ai ? await ai.ticketDetail(ticket.id) : { insight: null, suggestion: null };
     const scheduledReplies: ScheduledReplyView[] = [];
-    for (const row of (await scheduledByTicket([ticket.id])).get(ticket.id) ?? []) {
+    const scheduled = await scheduledByTicket([ticket.id]);
+    const followUp = (await followUpsFor([ticket], scheduled)).get(ticket.id) ?? null;
+    for (const row of scheduled.get(ticket.id) ?? []) {
       const files = [];
       for (const fileId of row.attachmentIds) {
         const file = await store.getAttachment(fileId);
@@ -2480,6 +2746,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       insight: copilot.insight,
       suggestion: copilot.suggestion,
       scheduledReplies,
+      followUp,
     };
   }
 
@@ -2861,8 +3128,8 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
   }
 
   /**
-   * Run every few minutes: polls channels, renews subscriptions, sends scheduled replies that are
-   * due, fails sends that never finished, removes old reply addresses, and with Copilot, retries
+   * Run every few minutes: polls channels, renews subscriptions, sends scheduled replies and
+   * follow-ups that are due, fails sends that never finished, removes old reply addresses, and with Copilot, retries
    * answers emailed to an alert.
    */
   async function runScheduled() {
@@ -2887,6 +3154,13 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       scheduled = await sendDueReplies();
     } catch (error) {
       log("warn", "sending scheduled replies failed (is 0012_scheduled_replies applied?)", { error: String(error) });
+    }
+    // After scheduled replies: one that just went out is what the follow-ups count from.
+    let followUps: Awaited<ReturnType<typeof sendDueFollowUps>> | null = null;
+    try {
+      followUps = await sendDueFollowUps();
+    } catch (error) {
+      log("warn", "sending follow-ups failed (is 0013_follow_ups applied?)", { error: String(error) });
     }
     try {
       await store.deleteAgentTokens(new Date(now().getTime() - AGENT_TOKEN_KEEP_DAYS * DAY));
@@ -2914,7 +3188,8 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       if (emailedAnswers) aiSummary = { ...aiSummary, emailedAnswers };
     }
     const scheduledSummary = scheduled && scheduled.sent + scheduled.held + scheduled.failed > 0 ? { scheduled } : {};
-    return { channels: summary, staleFailed: stale.length, ...scheduledSummary, ...(aiSummary ? { ai: aiSummary } : {}) };
+    const followUpSummary = followUps && followUps.sent + followUps.solved + followUps.skipped > 0 ? { followUps } : {};
+    return { channels: summary, staleFailed: stale.length, ...scheduledSummary, ...followUpSummary, ...(aiSummary ? { ai: aiSummary } : {}) };
   }
 
   return {
@@ -2926,6 +3201,9 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     editScheduledReply,
     sendScheduledReply,
     cancelScheduledReply,
+    getFollowUpSettings,
+    updateFollowUpSettings,
+    setFollowUp,
     startTicket,
     listChannels,
     listContacts,

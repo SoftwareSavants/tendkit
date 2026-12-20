@@ -92,11 +92,12 @@ export function SendLaterMenu({ disabled, onSchedule }: { disabled: boolean; onS
   );
 }
 
-/** A date and time in the browser's time zone, named, and with `text` when editing a reply. */
-function SendAtDialog({
+/** A date and time in the browser's time zone, named, and with `text` when editing a reply. `description`: what happens at that time. */
+export function SendAtDialog({
   open,
   onOpenChange,
   title,
+  description,
   submit,
   initial,
   text: initialText,
@@ -105,6 +106,7 @@ function SendAtDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  description?: string;
   submit: string;
   initial: Date;
   text?: string;
@@ -135,7 +137,7 @@ function SendAtDialog({
       <DialogContent className={initialText !== undefined ? "sm:max-w-lg" : "sm:max-w-sm"}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{t("sendLater.description")}</DialogDescription>
+          <DialogDescription>{description ?? t("sendLater.description")}</DialogDescription>
         </DialogHeader>
         <form
           className="grid gap-4"

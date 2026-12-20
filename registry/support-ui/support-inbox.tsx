@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Clock, Search, Sparkles, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, Redo2, Search, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -299,6 +299,12 @@ function TicketRow({ ticket, status, agents }: { ticket: TicketListItem; status:
               <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground tabular-nums">
                 <Clock className="size-3.5" aria-hidden />
                 {t("inbox.scheduled", { when: formatSendAt(ticket.scheduledAt, locale) })}
+              </span>
+            )}
+            {ticket.followUpAt && !ticket.scheduledAt && (
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground tabular-nums">
+                <Redo2 className="size-3.5" aria-hidden />
+                {t("inbox.followUp", { when: formatSendAt(ticket.followUpAt, locale) })}
               </span>
             )}
             {ticket.draftReady && (

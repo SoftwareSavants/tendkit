@@ -110,6 +110,8 @@ export type TicketListItem = {
   draftReady?: boolean;
   /** When the soonest reply scheduled on it goes out. */
   scheduledAt?: DateLike | null;
+  /** When its next follow-up goes out. */
+  followUpAt?: DateLike | null;
 };
 
 /** A reply waiting to go out at `sendAt` (`support.scheduleReply`). It goes as its author's, whoever edits or sends it. */
@@ -128,6 +130,35 @@ export type ScheduledReply = {
 };
 
 export type TicketCounts = Record<TicketStatus, number> & { unassigned: number; mine: number };
+
+/** One follow-up: days after the team's previous message, and its text with {name}, {agent} and {ticket}. */
+export type FollowUpStep = { days: number; text: string; translations: { locale: string; text: string }[] };
+
+/** `support.getFollowUpSettings()`: the team's follow-ups. */
+export type FollowUpSettings = {
+  /** Tickets waiting on the customer after a reply from your team. */
+  enabled: boolean;
+  /** Conversations your team started that the receiver never answered. */
+  started: boolean;
+  steps: FollowUpStep[];
+  /** After the last step: null never solves, 0 solves as it goes, 1 to 30 solves that many days later. */
+  solveAfterDays: number | null;
+};
+
+/** Where a ticket's follow-ups stand. */
+export type FollowUp = {
+  /** What happens next and when, or null when nothing will. */
+  next: { action: "send" | "solve"; step: number; of: number; at: DateLike; solve?: boolean } | null;
+  /** An agent turned them off on this ticket. */
+  off: boolean;
+  /** An agent chose when the next one goes. */
+  changed: boolean;
+  /** Why they stopped after the team's latest reply. */
+  stopped: "reply_window_closed" | "no_channel" | "no_recipient" | "too_long" | null;
+  sent: number;
+  /** A reply is scheduled on the ticket: follow-ups wait for it. */
+  held: boolean;
+};
 
 export type TimelineMessage = {
   id: string;
@@ -163,7 +194,10 @@ export type TimelineEvent = {
     | "ticket_started"
     | "autopilot_sent"
     | "autopilot_flagged"
-    | "outreach_flagged";
+    | "outreach_flagged"
+    | "follow_up_sent"
+    | "follow_up_skipped"
+    | "follow_ups_changed";
   actorId: string | null;
   data: Record<string, unknown>;
   createdAt: DateLike;
@@ -201,6 +235,8 @@ export type TicketDetail = {
   suggestion?: Suggestion | null;
   /** Replies scheduled to go out later, soonest first. */
   scheduledReplies?: ScheduledReply[];
+  /** Its follow-ups, or null when the team's settings send none for it. */
+  followUp?: FollowUp | null;
 };
 
 export type ListQuery = {
@@ -668,6 +704,15 @@ export interface SupportClient {
   sendScheduledReply?(input: { id: string }): Promise<unknown>;
   /** `support.cancelScheduledReply`. */
   cancelScheduledReply?(input: { id: string }): Promise<unknown>;
+  /*
+   * Follow-ups. With `getFollowUpSettings` and `updateFollowUpSettings`, `SupportFollowUpSettings`
+   * edits the team's settings; with `setFollowUp`, a ticket's next follow-up can be moved or
+   * turned off. Pass your signed-in agent's id as `agentId` on the server.
+   */
+  getFollowUpSettings?(): Promise<FollowUpSettings>;
+  updateFollowUpSettings?(input: Partial<FollowUpSettings>): Promise<FollowUpSettings>;
+  /** `support.setFollowUp`: `off` turns them off or on for the ticket, `at` moves the next one (null: the team's schedule). */
+  setFollowUp?(input: { ticketId: string; off?: boolean; at?: Date | null }): Promise<FollowUp | null>;
   /** `support.stats`: the numbers behind `SupportInsights`. Leave it off if you don't mount that screen. */
   stats?(input: { from: Date; to: Date; responseTargetMinutes: number }): Promise<SupportStats>;
   ai?: SupportAiClient;

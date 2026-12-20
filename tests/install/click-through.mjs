@@ -130,6 +130,27 @@ try {
     await card.waitFor({ state: "detached" });
     await agent.getByRole("button", { name: "Send later" }).waitFor();
   });
+
+  await step("follow-ups: the team switches them on, changes a step and what happens after", async () => {
+    const ticketUrl = agent.url();
+    await agent.goto(`${base}/inbox/follow-ups`);
+    await agent.getByRole("switch", { name: "Follow up when the customer doesn't reply" }).click();
+    await agent.getByRole("textbox", { name: "Message of follow-up 1" }).fill("Hi {name}, did the payment for order 1042 go through?");
+    await agent.getByRole("combobox", { name: "After the last follow-up" }).click();
+    await agent.getByRole("option", { name: "Solve the ticket later" }).click();
+    await agent.getByRole("listbox").waitFor({ state: "hidden" });
+    await agent.getByRole("button", { name: "Save changes" }).click();
+    await agent.getByText("Saved", { exact: true }).waitFor();
+    await agent.reload();
+    const message = await agent.getByRole("textbox", { name: "Message of follow-up 1" }).inputValue();
+    if (!message.includes("order 1042")) throw new Error(`Follow-up 1 reads ${message}`);
+    await assertText(agent.getByRole("combobox", { name: "After the last follow-up" }), "Solve the ticket later");
+    await agent.goto(ticketUrl);
+    await agent.getByText(/^Follow-up 1 of 2 on /).waitFor();
+    await agent.getByRole("button", { name: "Turn off" }).click();
+    await agent.getByText("Follow-ups are off for this ticket").waitFor();
+    await agent.getByText(/turned follow-ups off/).waitFor();
+  });
 } catch (error) {
   await agent.screenshot({ path: "click-through-agent.png", fullPage: true }).catch(() => {});
   await customer.screenshot({ path: "click-through-customer.png", fullPage: true }).catch(() => {});

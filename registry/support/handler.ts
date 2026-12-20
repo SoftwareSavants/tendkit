@@ -24,6 +24,7 @@
  * send without CORS, and this route never allows CORS.
  */
 
+import { FOLLOW_UP_MAX_DAYS, FOLLOW_UP_MAX_STEPS, FOLLOW_UP_MAX_TEXT, FOLLOW_UP_MAX_TRANSLATIONS } from "./follow-ups";
 import { SupportError, type Support } from "./service";
 import type { Agent, Urgency } from "./types";
 
@@ -598,6 +599,35 @@ const agentMethods: Record<string, Method<AgentCall>> = {
   cancelScheduledReply: method(shape({ id: uuid }), async ({ id }, c) => {
     await c.support.cancelScheduledReply({ id, agentId: c.agent.id });
   }),
+  getFollowUpSettings: plain((c) => c.support.getFollowUpSettings()),
+  updateFollowUpSettings: method(
+    shape({
+      enabled: optional(bool),
+      started: optional(bool),
+      steps: optional(
+        list(
+          shape({
+            days: int(1, FOLLOW_UP_MAX_DAYS),
+            text: text(FOLLOW_UP_MAX_TEXT),
+            translations: optional(list(shape({ locale: filled(35), text: text(FOLLOW_UP_MAX_TEXT) }), FOLLOW_UP_MAX_TRANSLATIONS)),
+          }),
+          FOLLOW_UP_MAX_STEPS
+        )
+      ),
+      solveAfterDays: optional(nullable(int(0, FOLLOW_UP_MAX_DAYS))),
+    }),
+    (input, c) =>
+      c.support.updateFollowUpSettings({
+        enabled: input.enabled,
+        started: input.started,
+        steps: input.steps?.map((step) => ({ days: step.days, text: step.text, translations: step.translations ?? [] })),
+        solveAfterDays: input.solveAfterDays,
+        agentId: c.agent.id,
+      })
+  ),
+  setFollowUp: method(shape({ ticketId: uuid, off: optional(bool), at: optional(nullable(date)) }), (input, c) =>
+    c.support.setFollowUp({ ticketId: input.ticketId, agentId: c.agent.id, off: input.off, at: input.at })
+  ),
   addNote: method(shape({ ticketId: uuid, text: text(20_000), attachmentIds }), async (input, c) => {
     const note = await c.support.addNote({ ticketId: input.ticketId, agentId: c.agent.id, text: input.text, attachmentIds: input.attachmentIds });
     return { id: note.id };

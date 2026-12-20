@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text, unique } from "drizzle-orm/sqlite-core";
+import type { FollowUpSettings } from "../follow-ups";
 
 /*
  * Support tables for SQLite and Cloudflare D1. Same shape as the Postgres schema: ids that point
@@ -243,4 +244,39 @@ export const supportScheduledReplies = sqliteTable(
     unique("support_scheduled_replies_ticket_author").on(t.ticketId, t.authorId),
     index("support_scheduled_replies_due_idx").on(t.state, t.sendAt),
   ]
+);
+
+/** The team's settings kept in the core: one row, "default". `follow_ups` is null until someone saves them. */
+export const supportSettings = sqliteTable("support_settings", {
+  id: text("id").primaryKey().default("default"),
+  followUps: text("follow_ups", { mode: "json" }).$type<FollowUpSettings | null>(),
+  updatedBy: text("updated_by"),
+  updatedAt: updatedAt(),
+});
+
+/**
+ * Each ticket's follow-ups: how many went out since the team's latest message, and what an agent
+ * changed. `state` is "sending" while one run has it, so overlapping runs never send one twice.
+ */
+export const supportFollowUps = sqliteTable(
+  "support_follow_ups",
+  {
+    ticketId: text("ticket_id")
+      .primaryKey()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    baseAt: ms("base_at").notNull(),
+    step: integer("step").notNull().default(0),
+    lastSentAt: ms("last_sent_at"),
+    dueAt: ms("due_at"),
+    nextAt: ms("next_at"),
+    off: integer("off", { mode: "boolean" }).notNull().default(false),
+    changedBy: text("changed_by"),
+    /** reply_window_closed | no_channel | no_recipient | too_long */
+    stopped: text("stopped"),
+    /** idle | sending */
+    state: text("state").notNull().default("idle"),
+    claimedAt: ms("claimed_at"),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("support_follow_ups_next_idx").on(t.nextAt)]
 );

@@ -10,6 +10,7 @@ import {
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { FollowUpSettings } from "../follow-ups";
 
 /*
  * Support tables. Ids that point into your product (customer, user, agent) are text so this
@@ -247,6 +248,41 @@ export const supportScheduledReplies = pgTable(
   ]
 );
 
+/** The team's settings kept in the core: one row, "default". `follow_ups` is null until someone saves them. */
+export const supportSettings = pgTable("support_settings", {
+  id: text("id").primaryKey().default("default"),
+  followUps: jsonb("follow_ups").$type<FollowUpSettings | null>(),
+  updatedBy: text("updated_by"),
+  updatedAt: updatedAt(),
+});
+
+/**
+ * Each ticket's follow-ups: how many went out since the team's latest message, and what an agent
+ * changed. `state` is "sending" while one run has it, so overlapping runs never send one twice.
+ */
+export const supportFollowUps = pgTable(
+  "support_follow_ups",
+  {
+    ticketId: uuid("ticket_id")
+      .primaryKey()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    baseAt: timestamp("base_at", { withTimezone: true }).notNull(),
+    step: integer("step").notNull().default(0),
+    lastSentAt: timestamp("last_sent_at", { withTimezone: true }),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    nextAt: timestamp("next_at", { withTimezone: true }),
+    off: boolean("off").notNull().default(false),
+    changedBy: text("changed_by"),
+    /** reply_window_closed | no_channel | no_recipient | too_long */
+    stopped: text("stopped"),
+    /** idle | sending */
+    state: text("state").notNull().default("idle"),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("support_follow_ups_next_idx").on(t.nextAt)]
+);
+
 export const supportSchema = {
   supportContacts,
   supportContactIdentities,
@@ -258,4 +294,6 @@ export const supportSchema = {
   supportChannelState,
   supportAgentTokens,
   supportScheduledReplies,
+  supportSettings,
+  supportFollowUps,
 };

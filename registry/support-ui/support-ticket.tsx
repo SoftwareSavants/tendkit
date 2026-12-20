@@ -30,6 +30,7 @@ import { ApprovedAnswerDialog, ArticleDialog } from "./memory";
 import { RunActionDialog } from "./actions";
 import { AutopilotMark, OutreachMark, autopilotMark, outreachMark } from "./autopilot";
 import { ScheduledReplies } from "./send-later";
+import { FollowUpMark, TicketFollowUp, describeFollowUpEvent, followUpMark } from "./follow-ups";
 
 /** One ticket: the conversation, the reply box, and the customer next to it. */
 export function SupportTicket({ ticketId }: { ticketId: string }) {
@@ -84,6 +85,7 @@ export function SupportTicket({ ticketId }: { ticketId: string }) {
         <div className="space-y-3">
           <Timeline detail={detail} agents={agents.data ?? []} />
           <ScheduledReplies detail={detail} agents={agents.data ?? []} />
+          <TicketFollowUp detail={detail} />
           {detail.ticket.status === "spam" ? (
             <p className="rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground">{t("ticket.spamNotice")}</p>
           ) : (
@@ -258,7 +260,7 @@ function Timeline({ detail, agents }: { detail: TicketDetail; agents: Agent[] })
 
   // Autopilot's send is marked on the reply itself. A flag raised by a client that no longer shows there still gets its line.
   const onItsMessage = (event: TimelineEvent) =>
-    ((event.type === "autopilot_sent" || event.type === "autopilot_flagged" || event.type === "outreach_flagged") &&
+    ((event.type === "autopilot_sent" || event.type === "autopilot_flagged" || event.type === "outreach_flagged" || event.type === "follow_up_sent") &&
       detail.timeline.some((e) => e.type === "message" && e.message.id === event.data.messageId)) ||
     // A message outreach sent on its own says so itself.
     (event.type === "ticket_started" && Boolean(client.ai) && detail.timeline.some((e) => e.type === "message" && outreachMark(detail, e.message)?.sent.id === event.id));
@@ -272,7 +274,7 @@ function Timeline({ detail, agents }: { detail: TicketDetail; agents: Agent[] })
           </li>
         ) : (
           <li key={entry.event.id} className="px-2 py-1 text-center text-xs text-muted-foreground">
-            {describeEvent(entry.event, t, agentName)} · {formatWhen(entry.event.createdAt, locale)}
+            {describeEvent(entry.event, t, locale, agentName)} · {formatWhen(entry.event.createdAt, locale)}
           </li>
         )
       )}
@@ -280,8 +282,10 @@ function Timeline({ detail, agents }: { detail: TicketDetail; agents: Agent[] })
   );
 }
 
-function describeEvent(event: TimelineEvent, t: ReturnType<typeof useSupport>["t"], agentName: (id: string | null) => string | null) {
+function describeEvent(event: TimelineEvent, t: ReturnType<typeof useSupport>["t"], locale: string, agentName: (id: string | null) => string | null) {
   const actor = agentName(event.actorId) ?? t("ticket.events.system");
+  const followUp = describeFollowUpEvent(event, t, locale, actor);
+  if (followUp) return followUp;
   switch (event.type) {
     case "assigned": {
       const to = event.data.to as string | null;
@@ -290,6 +294,7 @@ function describeEvent(event: TimelineEvent, t: ReturnType<typeof useSupport>["t
       return t("ticket.events.assigned", { actor, assignee: agentName(to) ?? "" });
     }
     case "status_changed":
+      if (event.data.by === "follow_ups") return t("followUps.events.solved");
       return t("ticket.events.status", { actor, status: t(`status.${event.data.to as TicketStatus}`) });
     case "customer_linked":
       return event.data.to ? t("ticket.events.linked", { actor }) : t("ticket.events.unlinked", { actor });
@@ -353,6 +358,7 @@ function MessageCard({
   // A reply nobody read first says so, to agents only: the customer sees a reply from the team.
   const autopilot = client.ai ? autopilotMark(detail, message) : null;
   const outreach = client.ai && !autopilot ? outreachMark(detail, message) : null;
+  const followUp = !autopilot && !outreach ? followUpMark(detail, message) : null;
   const author =
     message.kind === "inbound"
       ? message.from?.name || message.from?.address || contactLabel(detail.contact)
@@ -412,8 +418,9 @@ function MessageCard({
         </div>
       )}
 
-      {(hasMore || failed || foreign || reusable || autopilot || outreach) && (
+      {(hasMore || failed || foreign || reusable || autopilot || outreach || followUp) && (
         <footer className="mt-3 flex flex-wrap items-center gap-3 text-xs">
+          {followUp && <FollowUpMark sent={followUp} />}
           {autopilot && <AutopilotMark detail={detail} sent={autopilot.sent} flagged={autopilot.flagged} agentName={agentName} />}
           {outreach && <OutreachMark detail={detail} sent={outreach.sent} flagged={outreach.flagged} agentName={agentName} />}
           {reusable && (
