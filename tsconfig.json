@@ -18,6 +18,17 @@
     "verbatimModuleSyntax": true,
     "baseUrl": ".",
     "paths": {
+      "@/lib/support": [
+        "./registry/starter/lib/support/index.ts"
+      ],
+      "@/lib/support/*": [
+        "./registry/starter/lib/support/*",
+        "./registry/support/*"
+      ],
+      "@/components/support/*": [
+        "./registry/starter/components/support/*",
+        "./registry/support-ui/*"
+      ],
       "@/*": [
         "./*"
       ]

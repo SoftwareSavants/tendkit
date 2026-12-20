@@ -12,42 +12,42 @@
         {
           "path": "registry/support/types.ts",
           "type": "registry:file",
-          "target": "~/lib/support/types.ts"
+          "target": "lib/support/types.ts"
         },
         {
           "path": "registry/support/channel.ts",
           "type": "registry:file",
-          "target": "~/lib/support/channel.ts"
+          "target": "lib/support/channel.ts"
         },
         {
           "path": "registry/support/store.ts",
           "type": "registry:file",
-          "target": "~/lib/support/store.ts"
+          "target": "lib/support/store.ts"
         },
         {
           "path": "registry/support/address.ts",
           "type": "registry:file",
-          "target": "~/lib/support/address.ts"
+          "target": "lib/support/address.ts"
         },
         {
           "path": "registry/support/text.ts",
           "type": "registry:file",
-          "target": "~/lib/support/text.ts"
+          "target": "lib/support/text.ts"
         },
         {
           "path": "registry/support/service.ts",
           "type": "registry:file",
-          "target": "~/lib/support/service.ts"
+          "target": "lib/support/service.ts"
         },
         {
           "path": "registry/support/insights.ts",
           "type": "registry:file",
-          "target": "~/lib/support/insights.ts"
+          "target": "lib/support/insights.ts"
         },
         {
           "path": "registry/support/proactive.ts",
           "type": "registry:file",
-          "target": "~/lib/support/proactive.ts"
+          "target": "lib/support/proactive.ts"
         }
       ]
     },
@@ -66,32 +66,32 @@
         {
           "path": "registry/support/postgres/schema.ts",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/schema.ts"
+          "target": "lib/support/postgres/schema.ts"
         },
         {
           "path": "registry/support/postgres/store.ts",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/store.ts"
+          "target": "lib/support/postgres/store.ts"
         },
         {
           "path": "registry/support/postgres/migrations/0000_init.sql",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/0000_init.sql"
+          "target": "lib/support/postgres/0000_init.sql"
         },
         {
           "path": "registry/support/postgres/stats.ts",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/stats.ts"
+          "target": "lib/support/postgres/stats.ts"
         },
         {
           "path": "registry/support/postgres/migrations/0005_insights.sql",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/0005_insights.sql"
+          "target": "lib/support/postgres/0005_insights.sql"
         },
         {
           "path": "registry/support/postgres/migrations/0010_reply_by_email.sql",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/0010_reply_by_email.sql"
+          "target": "lib/support/postgres/0010_reply_by_email.sql"
         }
       ]
     },
@@ -110,32 +110,32 @@
         {
           "path": "registry/support/d1/schema.ts",
           "type": "registry:file",
-          "target": "~/lib/support/d1/schema.ts"
+          "target": "lib/support/d1/schema.ts"
         },
         {
           "path": "registry/support/d1/store.ts",
           "type": "registry:file",
-          "target": "~/lib/support/d1/store.ts"
+          "target": "lib/support/d1/store.ts"
         },
         {
           "path": "registry/support/d1/migrations/0000_init.sql",
           "type": "registry:file",
-          "target": "~/lib/support/d1/0000_init.sql"
+          "target": "lib/support/d1/0000_init.sql"
         },
         {
           "path": "registry/support/d1/stats.ts",
           "type": "registry:file",
-          "target": "~/lib/support/d1/stats.ts"
+          "target": "lib/support/d1/stats.ts"
         },
         {
           "path": "registry/support/d1/migrations/0005_insights.sql",
           "type": "registry:file",
-          "target": "~/lib/support/d1/0005_insights.sql"
+          "target": "lib/support/d1/0005_insights.sql"
         },
         {
           "path": "registry/support/d1/migrations/0010_reply_by_email.sql",
           "type": "registry:file",
-          "target": "~/lib/support/d1/0010_reply_by_email.sql"
+          "target": "lib/support/d1/0010_reply_by_email.sql"
         }
       ]
     },
@@ -154,32 +154,32 @@
         {
           "path": "registry/support/ai.ts",
           "type": "registry:file",
-          "target": "~/lib/support/ai.ts"
+          "target": "lib/support/ai.ts"
         },
         {
           "path": "registry/support/ai-store.ts",
           "type": "registry:file",
-          "target": "~/lib/support/ai-store.ts"
+          "target": "lib/support/ai-store.ts"
         },
         {
           "path": "registry/support/memory.ts",
           "type": "registry:file",
-          "target": "~/lib/support/memory.ts"
+          "target": "lib/support/memory.ts"
         },
         {
           "path": "registry/support/actions.ts",
           "type": "registry:file",
-          "target": "~/lib/support/actions.ts"
+          "target": "lib/support/actions.ts"
         },
         {
           "path": "registry/support/autopilot.ts",
           "type": "registry:file",
-          "target": "~/lib/support/autopilot.ts"
+          "target": "lib/support/autopilot.ts"
         },
         {
           "path": "registry/support/knowledge.ts",
           "type": "registry:file",
-          "target": "~/lib/support/knowledge.ts"
+          "target": "lib/support/knowledge.ts"
         }
       ]
     },
@@ -199,57 +199,57 @@
         {
           "path": "registry/support/postgres/ai-schema.ts",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/ai-schema.ts"
+          "target": "lib/support/postgres/ai-schema.ts"
         },
         {
           "path": "registry/support/postgres/ai-store.ts",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/ai-store.ts"
+          "target": "lib/support/postgres/ai-store.ts"
         },
         {
           "path": "registry/support/postgres/migrations/0001_ai.sql",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/0001_ai.sql"
+          "target": "lib/support/postgres/0001_ai.sql"
         },
         {
           "path": "registry/support/postgres/migrations/0002_memory.sql",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/0002_memory.sql"
+          "target": "lib/support/postgres/0002_memory.sql"
         },
         {
           "path": "registry/support/postgres/migrations/0003_actions.sql",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/0003_actions.sql"
+          "target": "lib/support/postgres/0003_actions.sql"
         },
         {
           "path": "registry/support/postgres/migrations/0004_autopilot.sql",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/0004_autopilot.sql"
+          "target": "lib/support/postgres/0004_autopilot.sql"
         },
         {
           "path": "registry/support/postgres/migrations/0006_insights_ai.sql",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/0006_insights_ai.sql"
+          "target": "lib/support/postgres/0006_insights_ai.sql"
         },
         {
           "path": "registry/support/postgres/migrations/0007_proactive.sql",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/0007_proactive.sql"
+          "target": "lib/support/postgres/0007_proactive.sql"
         },
         {
           "path": "registry/support/postgres/migrations/0008_outreach_record.sql",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/0008_outreach_record.sql"
+          "target": "lib/support/postgres/0008_outreach_record.sql"
         },
         {
           "path": "registry/support/postgres/migrations/0009_questions.sql",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/0009_questions.sql"
+          "target": "lib/support/postgres/0009_questions.sql"
         },
         {
           "path": "registry/support/postgres/migrations/0011_alerts.sql",
           "type": "registry:file",
-          "target": "~/lib/support/postgres/0011_alerts.sql"
+          "target": "lib/support/postgres/0011_alerts.sql"
         }
       ]
     },
@@ -269,57 +269,57 @@
         {
           "path": "registry/support/d1/ai-schema.ts",
           "type": "registry:file",
-          "target": "~/lib/support/d1/ai-schema.ts"
+          "target": "lib/support/d1/ai-schema.ts"
         },
         {
           "path": "registry/support/d1/ai-store.ts",
           "type": "registry:file",
-          "target": "~/lib/support/d1/ai-store.ts"
+          "target": "lib/support/d1/ai-store.ts"
         },
         {
           "path": "registry/support/d1/migrations/0001_ai.sql",
           "type": "registry:file",
-          "target": "~/lib/support/d1/0001_ai.sql"
+          "target": "lib/support/d1/0001_ai.sql"
         },
         {
           "path": "registry/support/d1/migrations/0002_memory.sql",
           "type": "registry:file",
-          "target": "~/lib/support/d1/0002_memory.sql"
+          "target": "lib/support/d1/0002_memory.sql"
         },
         {
           "path": "registry/support/d1/migrations/0003_actions.sql",
           "type": "registry:file",
-          "target": "~/lib/support/d1/0003_actions.sql"
+          "target": "lib/support/d1/0003_actions.sql"
         },
         {
           "path": "registry/support/d1/migrations/0004_autopilot.sql",
           "type": "registry:file",
-          "target": "~/lib/support/d1/0004_autopilot.sql"
+          "target": "lib/support/d1/0004_autopilot.sql"
         },
         {
           "path": "registry/support/d1/migrations/0006_insights_ai.sql",
           "type": "registry:file",
-          "target": "~/lib/support/d1/0006_insights_ai.sql"
+          "target": "lib/support/d1/0006_insights_ai.sql"
         },
         {
           "path": "registry/support/d1/migrations/0007_proactive.sql",
           "type": "registry:file",
-          "target": "~/lib/support/d1/0007_proactive.sql"
+          "target": "lib/support/d1/0007_proactive.sql"
         },
         {
           "path": "registry/support/d1/migrations/0008_outreach_record.sql",
           "type": "registry:file",
-          "target": "~/lib/support/d1/0008_outreach_record.sql"
+          "target": "lib/support/d1/0008_outreach_record.sql"
         },
         {
           "path": "registry/support/d1/migrations/0009_questions.sql",
           "type": "registry:file",
-          "target": "~/lib/support/d1/0009_questions.sql"
+          "target": "lib/support/d1/0009_questions.sql"
         },
         {
           "path": "registry/support/d1/migrations/0011_alerts.sql",
           "type": "registry:file",
-          "target": "~/lib/support/d1/0011_alerts.sql"
+          "target": "lib/support/d1/0011_alerts.sql"
         }
       ]
     },
@@ -335,7 +335,7 @@
         {
           "path": "registry/support/handler.ts",
           "type": "registry:file",
-          "target": "~/lib/support/handler.ts"
+          "target": "lib/support/handler.ts"
         }
       ]
     },
@@ -351,7 +351,7 @@
         {
           "path": "registry/support/storage/disk.ts",
           "type": "registry:file",
-          "target": "~/lib/support/storage/disk.ts"
+          "target": "lib/support/storage/disk.ts"
         }
       ]
     },
@@ -367,7 +367,7 @@
         {
           "path": "registry/support/channels/crypto.ts",
           "type": "registry:file",
-          "target": "~/lib/support/channels/crypto.ts"
+          "target": "lib/support/channels/crypto.ts"
         }
       ]
     },
@@ -386,7 +386,7 @@
         {
           "path": "registry/support/channels/mime.ts",
           "type": "registry:file",
-          "target": "~/lib/support/channels/mime.ts"
+          "target": "lib/support/channels/mime.ts"
         }
       ]
     },
@@ -402,7 +402,7 @@
         {
           "path": "registry/support/channels/resend.ts",
           "type": "registry:file",
-          "target": "~/lib/support/channels/resend.ts"
+          "target": "lib/support/channels/resend.ts"
         }
       ]
     },
@@ -418,7 +418,7 @@
         {
           "path": "registry/support/channels/microsoft365.ts",
           "type": "registry:file",
-          "target": "~/lib/support/channels/microsoft365.ts"
+          "target": "lib/support/channels/microsoft365.ts"
         }
       ]
     },
@@ -435,7 +435,7 @@
         {
           "path": "registry/support/channels/gmail.ts",
           "type": "registry:file",
-          "target": "~/lib/support/channels/gmail.ts"
+          "target": "lib/support/channels/gmail.ts"
         }
       ]
     },
@@ -452,7 +452,7 @@
         {
           "path": "registry/support/channels/smtp.ts",
           "type": "registry:file",
-          "target": "~/lib/support/channels/smtp.ts"
+          "target": "lib/support/channels/smtp.ts"
         }
       ]
     },
@@ -468,7 +468,7 @@
         {
           "path": "registry/support/channels/twilio.ts",
           "type": "registry:file",
-          "target": "~/lib/support/channels/twilio.ts"
+          "target": "lib/support/channels/twilio.ts"
         }
       ]
     },
@@ -484,7 +484,7 @@
         {
           "path": "registry/support/channels/whatsapp.ts",
           "type": "registry:file",
-          "target": "~/lib/support/channels/whatsapp.ts"
+          "target": "lib/support/channels/whatsapp.ts"
         }
       ]
     },
@@ -500,7 +500,7 @@
         {
           "path": "registry/support/channels/telegram.ts",
           "type": "registry:file",
-          "target": "~/lib/support/channels/telegram.ts"
+          "target": "lib/support/channels/telegram.ts"
         }
       ]
     },
@@ -516,7 +516,7 @@
         {
           "path": "registry/support/channels/api.ts",
           "type": "registry:file",
-          "target": "~/lib/support/channels/api.ts"
+          "target": "lib/support/channels/api.ts"
         }
       ]
     },
@@ -545,112 +545,112 @@
         {
           "path": "registry/support-ui/client.ts",
           "type": "registry:file",
-          "target": "~/components/support/client.ts"
+          "target": "components/support/client.ts"
         },
         {
           "path": "registry/support-ui/fetch-client.ts",
           "type": "registry:file",
-          "target": "~/components/support/fetch-client.ts"
+          "target": "components/support/fetch-client.ts"
         },
         {
           "path": "registry/support-ui/provider.tsx",
           "type": "registry:file",
-          "target": "~/components/support/provider.tsx"
+          "target": "components/support/provider.tsx"
         },
         {
           "path": "registry/support-ui/format.ts",
           "type": "registry:file",
-          "target": "~/components/support/format.ts"
+          "target": "components/support/format.ts"
         },
         {
           "path": "registry/support-ui/parts.tsx",
           "type": "registry:file",
-          "target": "~/components/support/parts.tsx"
+          "target": "components/support/parts.tsx"
         },
         {
           "path": "registry/support-ui/support-inbox.tsx",
           "type": "registry:file",
-          "target": "~/components/support/support-inbox.tsx"
+          "target": "components/support/support-inbox.tsx"
         },
         {
           "path": "registry/support-ui/support-insights.tsx",
           "type": "registry:file",
-          "target": "~/components/support/support-insights.tsx"
+          "target": "components/support/support-insights.tsx"
         },
         {
           "path": "registry/support-ui/support-ticket.tsx",
           "type": "registry:file",
-          "target": "~/components/support/support-ticket.tsx"
+          "target": "components/support/support-ticket.tsx"
         },
         {
           "path": "registry/support-ui/support-composer.tsx",
           "type": "registry:file",
-          "target": "~/components/support/support-composer.tsx"
+          "target": "components/support/support-composer.tsx"
         },
         {
           "path": "registry/support-ui/ai.tsx",
           "type": "registry:file",
-          "target": "~/components/support/ai.tsx"
+          "target": "components/support/ai.tsx"
         },
         {
           "path": "registry/support-ui/voice.tsx",
           "type": "registry:file",
-          "target": "~/components/support/voice.tsx"
+          "target": "components/support/voice.tsx"
         },
         {
           "path": "registry/support-ui/memory.tsx",
           "type": "registry:file",
-          "target": "~/components/support/memory.tsx"
+          "target": "components/support/memory.tsx"
         },
         {
           "path": "registry/support-ui/actions.tsx",
           "type": "registry:file",
-          "target": "~/components/support/actions.tsx"
+          "target": "components/support/actions.tsx"
         },
         {
           "path": "registry/support-ui/autopilot.tsx",
           "type": "registry:file",
-          "target": "~/components/support/autopilot.tsx"
+          "target": "components/support/autopilot.tsx"
         },
         {
           "path": "registry/support-ui/support-ai-settings.tsx",
           "type": "registry:file",
-          "target": "~/components/support/support-ai-settings.tsx"
+          "target": "components/support/support-ai-settings.tsx"
         },
         {
           "path": "registry/support-ui/link-customer-dialog.tsx",
           "type": "registry:file",
-          "target": "~/components/support/link-customer-dialog.tsx"
+          "target": "components/support/link-customer-dialog.tsx"
         },
         {
           "path": "registry/support-ui/change-contact-dialog.tsx",
           "type": "registry:file",
-          "target": "~/components/support/change-contact-dialog.tsx"
+          "target": "components/support/change-contact-dialog.tsx"
         },
         {
           "path": "registry/support-ui/support-requests.tsx",
           "type": "registry:file",
-          "target": "~/components/support/support-requests.tsx"
+          "target": "components/support/support-requests.tsx"
         },
         {
           "path": "registry/support-ui/messages/en.json",
           "type": "registry:file",
-          "target": "~/components/support/messages/en.json"
+          "target": "components/support/messages/en.json"
         },
         {
           "path": "registry/support-ui/new-ticket-dialog.tsx",
           "type": "registry:file",
-          "target": "~/components/support/new-ticket-dialog.tsx"
+          "target": "components/support/new-ticket-dialog.tsx"
         },
         {
           "path": "registry/support-ui/outreach.tsx",
           "type": "registry:file",
-          "target": "~/components/support/outreach.tsx"
+          "target": "components/support/outreach.tsx"
         },
         {
           "path": "registry/support-ui/support-ask.tsx",
           "type": "registry:file",
-          "target": "~/components/support/support-ask.tsx"
+          "target": "components/support/support-ask.tsx"
         }
       ]
     },
@@ -666,22 +666,22 @@
         {
           "path": "registry/support/alerts/index.ts",
           "type": "registry:file",
-          "target": "~/lib/support/alerts/index.ts"
+          "target": "lib/support/alerts/index.ts"
         },
         {
           "path": "registry/support/alerts/templates.ts",
           "type": "registry:file",
-          "target": "~/lib/support/alerts/templates.ts"
+          "target": "lib/support/alerts/templates.ts"
         },
         {
           "path": "registry/support/alerts/messages.ts",
           "type": "registry:file",
-          "target": "~/lib/support/alerts/messages.ts"
+          "target": "lib/support/alerts/messages.ts"
         },
         {
           "path": "registry/support/alerts/resend.ts",
           "type": "registry:file",
-          "target": "~/lib/support/alerts/resend.ts"
+          "target": "lib/support/alerts/resend.ts"
         }
       ]
     },
@@ -697,7 +697,7 @@
         {
           "path": "registry/support/storage/s3.ts",
           "type": "registry:file",
-          "target": "~/lib/support/storage/s3.ts"
+          "target": "lib/support/storage/s3.ts"
         }
       ]
     },
@@ -713,9 +713,140 @@
         {
           "path": "registry/support/storage/supabase.ts",
           "type": "registry:file",
-          "target": "~/lib/support/storage/supabase.ts"
+          "target": "lib/support/storage/supabase.ts"
         }
       ]
+    },
+    {
+      "name": "starter",
+      "type": "registry:item",
+      "title": "Starter",
+      "description": "A running Tendkit in a Next.js app: the service and its API route set up from environment variables, the agent inbox at /inbox, the customer portal at /support, alert emails, attachments on disk or S3, and a development sign-in to replace with your auth.",
+      "dependencies": [
+        "drizzle-orm@^0.45",
+        "postgres@^3",
+        "@tanstack/react-query@^5",
+        "lucide-react"
+      ],
+      "registryDependencies": [
+        "https://tendkit.softwaresavants.dev/r/support.json",
+        "https://tendkit.softwaresavants.dev/r/support-postgres.json",
+        "https://tendkit.softwaresavants.dev/r/support-ai.json",
+        "https://tendkit.softwaresavants.dev/r/support-ai-postgres.json",
+        "https://tendkit.softwaresavants.dev/r/support-handler.json",
+        "https://tendkit.softwaresavants.dev/r/support-alerts.json",
+        "https://tendkit.softwaresavants.dev/r/channel-resend.json",
+        "https://tendkit.softwaresavants.dev/r/storage-disk.json",
+        "https://tendkit.softwaresavants.dev/r/storage-s3.json",
+        "https://tendkit.softwaresavants.dev/r/support-ui.json",
+        "button",
+        "skeleton"
+      ],
+      "files": [
+        {
+          "path": "registry/starter/lib/support/index.ts",
+          "type": "registry:file",
+          "target": "lib/support/index.ts"
+        },
+        {
+          "path": "registry/starter/lib/support/auth.ts",
+          "type": "registry:file",
+          "target": "lib/support/auth.ts"
+        },
+        {
+          "path": "registry/starter/lib/support/directory.ts",
+          "type": "registry:file",
+          "target": "lib/support/directory.ts"
+        },
+        {
+          "path": "registry/starter/lib/support/db.ts",
+          "type": "registry:file",
+          "target": "lib/support/db.ts"
+        },
+        {
+          "path": "registry/starter/lib/support/outbox.ts",
+          "type": "registry:file",
+          "target": "lib/support/outbox.ts"
+        },
+        {
+          "path": "registry/starter/lib/support/migrate.mjs",
+          "type": "registry:file",
+          "target": "lib/support/migrate.mjs"
+        },
+        {
+          "path": "registry/starter/app/api/support/[...tendkit]/route.ts",
+          "type": "registry:file",
+          "target": "app/api/support/[...tendkit]/route.ts"
+        },
+        {
+          "path": "registry/starter/components/support/inbox-shell.tsx",
+          "type": "registry:file",
+          "target": "components/support/inbox-shell.tsx"
+        },
+        {
+          "path": "registry/starter/components/support/portal-shell.tsx",
+          "type": "registry:file",
+          "target": "components/support/portal-shell.tsx"
+        },
+        {
+          "path": "registry/starter/app/inbox/layout.tsx",
+          "type": "registry:file",
+          "target": "app/inbox/layout.tsx"
+        },
+        {
+          "path": "registry/starter/app/inbox/page.tsx",
+          "type": "registry:file",
+          "target": "app/inbox/page.tsx"
+        },
+        {
+          "path": "registry/starter/app/inbox/[id]/page.tsx",
+          "type": "registry:file",
+          "target": "app/inbox/[id]/page.tsx"
+        },
+        {
+          "path": "registry/starter/app/inbox/insights/page.tsx",
+          "type": "registry:file",
+          "target": "app/inbox/insights/page.tsx"
+        },
+        {
+          "path": "registry/starter/app/inbox/ai/page.tsx",
+          "type": "registry:file",
+          "target": "app/inbox/ai/page.tsx"
+        },
+        {
+          "path": "registry/starter/app/support/layout.tsx",
+          "type": "registry:file",
+          "target": "app/support/layout.tsx"
+        },
+        {
+          "path": "registry/starter/app/support/page.tsx",
+          "type": "registry:file",
+          "target": "app/support/page.tsx"
+        },
+        {
+          "path": "registry/starter/app/support/[id]/page.tsx",
+          "type": "registry:file",
+          "target": "app/support/[id]/page.tsx"
+        },
+        {
+          "path": "registry/starter/data.gitignore",
+          "type": "registry:file",
+          "target": "~/.data/.gitignore"
+        }
+      ],
+      "envVars": {
+        "DATABASE_URL": "postgres://postgres:postgres@localhost:5432/postgres",
+        "SUPPORT_FILES_SECRET": "",
+        "CRON_SECRET": "",
+        "APP_URL": "http://localhost:3000",
+        "RESEND_API_KEY": "",
+        "RESEND_WEBHOOK_SECRET": "",
+        "SUPPORT_EMAIL_ADDRESS": "",
+        "SUPPORT_REPLY_ADDRESS": "",
+        "SUPPORT_ALERTS_FROM": "",
+        "SUPPORT_AI_MODEL": "",
+        "AI_GATEWAY_API_KEY": ""
+      }
     }
   ]
 }

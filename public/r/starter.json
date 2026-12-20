@@ -1,0 +1,150 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "starter",
+  "title": "Starter",
+  "description": "A running Tendkit in a Next.js app: the service and its API route set up from environment variables, the agent inbox at /inbox, the customer portal at /support, alert emails, attachments on disk or S3, and a development sign-in to replace with your auth.",
+  "dependencies": [
+    "drizzle-orm@^0.45",
+    "postgres@^3",
+    "@tanstack/react-query@^5",
+    "lucide-react"
+  ],
+  "registryDependencies": [
+    "https://tendkit.softwaresavants.dev/r/support.json",
+    "https://tendkit.softwaresavants.dev/r/support-postgres.json",
+    "https://tendkit.softwaresavants.dev/r/support-ai.json",
+    "https://tendkit.softwaresavants.dev/r/support-ai-postgres.json",
+    "https://tendkit.softwaresavants.dev/r/support-handler.json",
+    "https://tendkit.softwaresavants.dev/r/support-alerts.json",
+    "https://tendkit.softwaresavants.dev/r/channel-resend.json",
+    "https://tendkit.softwaresavants.dev/r/storage-disk.json",
+    "https://tendkit.softwaresavants.dev/r/storage-s3.json",
+    "https://tendkit.softwaresavants.dev/r/support-ui.json",
+    "button",
+    "skeleton"
+  ],
+  "files": [
+    {
+      "path": "registry/starter/lib/support/index.ts",
+      "content": "/**\n * Your support setup: the service and its API route. This is the file you edit.\n *\n * It reads its settings from the environment (.env.local in development):\n *\n *   DATABASE_URL            Postgres. Create the tables with `node lib/support/migrate.mjs`.\n *   SUPPORT_FILES_SECRET    Signs attachment links: `openssl rand -hex 32`.\n *   CRON_SECRET             What your scheduler sends to /api/support/cron.\n *   APP_URL                 Where your app runs, for the links in alert emails. Default http://localhost:3000.\n *\n * Email (until RESEND_API_KEY is set, email is printed to the server log instead of sent):\n *\n *   RESEND_API_KEY, RESEND_WEBHOOK_SECRET, SUPPORT_EMAIL_ADDRESS, SUPPORT_REPLY_ADDRESS, SUPPORT_ALERTS_FROM\n *\n * Attachments go to .data/support on this server's disk, or to S3 (or R2, MinIO…) once\n * SUPPORT_S3_BUCKET is set, with SUPPORT_S3_REGION, SUPPORT_S3_ACCESS_KEY_ID,\n * SUPPORT_S3_SECRET_ACCESS_KEY and, outside AWS, SUPPORT_S3_ENDPOINT.\n *\n * Copilot (AI) is off until SUPPORT_AI_MODEL (an AI Gateway model id) and AI_GATEWAY_API_KEY are\n * set. To use a provider package instead, pass its model below.\n *\n * Nothing here runs until the first request, so `next build` works without these settings.\n */\n\nimport { after } from \"next/server\";\nimport { supportAi } from \"@/lib/support/ai\";\nimport { emailAlerts } from \"@/lib/support/alerts\";\nimport { resendSender } from \"@/lib/support/alerts/resend\";\nimport { agent, customer } from \"@/lib/support/auth\";\nimport { resendChannel } from \"@/lib/support/channels/resend\";\nimport { db } from \"@/lib/support/db\";\nimport { directory } from \"@/lib/support/directory\";\nimport { createSupportHandler, type SupportFiles } from \"@/lib/support/handler\";\nimport { outboxChannel, outboxSender } from \"@/lib/support/outbox\";\nimport { createPostgresAiStore } from \"@/lib/support/postgres/ai-store\";\nimport { createPostgresStore } from \"@/lib/support/postgres/store\";\nimport { createSupport, type AttachmentStorage } from \"@/lib/support/service\";\nimport { diskStorage } from \"@/lib/support/storage/disk\";\nimport { s3Storage } from \"@/lib/support/storage/s3\";\n\n/** Your team's name: replies and alerts are sent as \"<name> Support\". */\nconst TEAM_NAME = \"Northwind Coffee\";\n\nconst APP_URL = (env(\"APP_URL\") ?? \"http://localhost:3000\").replace(/\\/+$/, \"\");\n\n/** Where attachments go, and for files on disk, how the route serves their links. */\nfunction createStorage(): { storage: AttachmentStorage; files?: SupportFiles } {\n  const bucket = env(\"SUPPORT_S3_BUCKET\");\n  if (bucket) {\n    const storage = s3Storage({\n      bucket,\n      region: env(\"SUPPORT_S3_REGION\") ?? \"auto\",\n      accessKeyId: required(\"SUPPORT_S3_ACCESS_KEY_ID\"),\n      secretAccessKey: required(\"SUPPORT_S3_SECRET_ACCESS_KEY\"),\n      endpoint: env(\"SUPPORT_S3_ENDPOINT\"),\n      prefix: \"support\",\n    });\n    return { storage };\n  }\n  // Disk lasts on one server, not on serverless hosts: use S3 there.\n  const disk = diskStorage({ directory: \".data/support\", secret: required(\"SUPPORT_FILES_SECRET\", \"openssl rand -hex 32\") });\n  return { storage: disk, files: disk };\n}\n\nfunction createService() {\n  const { storage, files } = createStorage();\n  const resendKey = env(\"RESEND_API_KEY\");\n  const alertsFrom = env(\"SUPPORT_ALERTS_FROM\");\n  const aiModel = env(\"SUPPORT_AI_MODEL\");\n\n  const service = createSupport({\n    store: createPostgresStore(db()),\n    storage,\n    directory,\n    channels: [\n      resendKey\n        ? resendChannel({\n            id: \"email\",\n            apiKey: resendKey,\n            webhookSecret: required(\"RESEND_WEBHOOK_SECRET\"),\n            address: required(\"SUPPORT_EMAIL_ADDRESS\"),\n            replyAddress: required(\"SUPPORT_REPLY_ADDRESS\"),\n          })\n        : outboxChannel({ id: \"email\", address: env(\"SUPPORT_EMAIL_ADDRESS\") ?? \"support@northwind.test\" }),\n    ],\n    // Requests opened in the portal are answered by email on this channel.\n    portalChannelId: \"email\",\n    fromName: `${TEAM_NAME} Support`,\n    notify: emailAlerts({\n      directory,\n      send: resendKey && alertsFrom ? resendSender({ apiKey: resendKey, from: `${TEAM_NAME} Support <${alertsFrom}>` }) : outboxSender(),\n      // Where app/inbox is mounted, for the links in alerts.\n      inboxUrl: `${APP_URL}/inbox`,\n      teamName: TEAM_NAME,\n    }),\n    // An alert that lands in a mailbox copied to the inbox never becomes a ticket.\n    ignoreFrom: alertsFrom ? [alertsFrom] : [],\n    acknowledgement: () => ({ text: \"Thanks for writing. We've received your message and will reply to this email.\" }),\n    ai:\n      aiModel && env(\"AI_GATEWAY_API_KEY\")\n        ? supportAi({\n            model: aiModel,\n            fastModel: env(\"SUPPORT_AI_FAST_MODEL\") ?? aiModel,\n            store: createPostgresAiStore(db()),\n            // What drafts answer from, such as docsFromUrl(\"https://acme.test/llms-full.txt\") from \"@/lib/support/knowledge\".\n            knowledge: [],\n            defer: (work) => after(() => work),\n          })\n        : undefined,\n  });\n  return { service, files };\n}\n\nlet created: ReturnType<typeof createService> | undefined;\nconst setup = () => (created ??= createService());\n\n/** The support service, for your own server code: `support().signal(…)`, `support().portal.create(…)`. */\nexport const support = () => setup().service;\n\n/** Serves /api/support: the inbox, the portal, webhooks, cron and file downloads. */\nexport const handler = createSupportHandler({\n  support,\n  agent,\n  customer,\n  cronSecret: env(\"CRON_SECRET\"),\n  files: { open: async (url) => (await setup().files?.open(url)) ?? null },\n});\n\nfunction env(name: string) {\n  return process.env[name]?.trim() || undefined;\n}\n\nfunction required(name: string, hint?: string) {\n  const value = env(name);\n  if (!value) throw new Error(`Set ${name} in your environment (.env.local in development)${hint ? `: ${hint}` : \"\"}.`);\n  return value;\n}\n",
+      "type": "registry:file",
+      "target": "lib/support/index.ts"
+    },
+    {
+      "path": "registry/starter/lib/support/auth.ts",
+      "content": "/**\n * Who is signed in, for the support route: an agent in the inbox, a customer in the portal.\n *\n * Until you connect your auth, everyone is the development agent and customer from ./directory,\n * and only under `next dev`. Anywhere else (`next start`, a deploy) both answer null, so the\n * inbox and the portal stay locked until this file reads your real session.\n *\n * Replace this file and ./directory.ts with the recipe for your auth (Better Auth, Supabase Auth,\n * Clerk, Auth.js or your own tables): https://tendkit.softwaresavants.dev/docs/directory\n */\n\nimport { DEVELOPMENT_AGENT, DEVELOPMENT_CUSTOMER, DEVELOPMENT_CUSTOMER_USER } from \"@/lib/support/directory\";\nimport type { SupportCustomer } from \"@/lib/support/handler\";\n\nconst development = process.env.NODE_ENV === \"development\";\n\n/** The signed-in user's id, or null. Only the agents your directory lists get into the inbox. */\nexport async function agent(_request: Request): Promise<{ id: string } | null> {\n  if (!development) return locked();\n  return { id: DEVELOPMENT_AGENT.id };\n}\n\n/** The signed-in customer, for the portal, or null. */\nexport async function customer(_request: Request): Promise<SupportCustomer | null> {\n  if (!development) return locked();\n  return {\n    customerId: DEVELOPMENT_CUSTOMER.id,\n    userId: DEVELOPMENT_CUSTOMER_USER.id,\n    email: DEVELOPMENT_CUSTOMER_USER.email,\n    name: DEVELOPMENT_CUSTOMER_USER.name,\n  };\n}\n\nlet warned = false;\n\nfunction locked() {\n  if (!warned) {\n    warned = true;\n    console.error(\n      \"[support] lib/support/auth.ts has no sign-in yet, so the inbox and the portal are locked. Connect your auth: https://tendkit.softwaresavants.dev/docs/directory\"\n    );\n  }\n  return null;\n}\n",
+      "type": "registry:file",
+      "target": "lib/support/auth.ts"
+    },
+    {
+      "path": "registry/starter/lib/support/directory.ts",
+      "content": "/**\n * Who people are, for the support service: which customer an email belongs to, and who your\n * agents are. It reads nothing yet: it knows one agent and one customer, and only under\n * `next dev`, so you can try the inbox and the portal before connecting your auth.\n *\n * Replace this file and ./auth.ts with the recipe for your auth (Better Auth, Supabase Auth,\n * Clerk, Auth.js or your own tables): https://tendkit.softwaresavants.dev/docs/directory\n */\n\nimport type { SupportDirectory } from \"@/lib/support/service\";\n\n/** Development only. Your agents come from your users, such as those with an admin role. */\nexport const DEVELOPMENT_AGENT = { id: \"dev-agent\", name: \"Emma Clarke\", email: \"emma@northwind.test\" };\n\n/** Development only. A customer is an account in your product: a user, or their organization. */\nexport const DEVELOPMENT_CUSTOMER = { id: \"dev-customer-acme\", name: \"Acme\" };\nexport const DEVELOPMENT_CUSTOMER_USER = { id: \"dev-customer-user\", name: \"Priya Patel\", email: \"priya@acme.test\" };\n\nconst development = process.env.NODE_ENV === \"development\";\nconst customers = development ? [DEVELOPMENT_CUSTOMER] : [];\n\nexport const directory: SupportDirectory = {\n  // Email from a known address is filed under its customer. Match verified addresses only.\n  async identify({ kind, value }) {\n    if (!development || kind !== \"email\" || value !== DEVELOPMENT_CUSTOMER_USER.email) return null;\n    return { customerId: DEVELOPMENT_CUSTOMER.id, userId: DEVELOPMENT_CUSTOMER_USER.id, name: DEVELOPMENT_CUSTOMER_USER.name };\n  },\n\n  // The inbox's customer picker.\n  async searchCustomers(query) {\n    return customers.filter((c) => c.name.toLowerCase().includes(query.trim().toLowerCase()));\n  },\n\n  async getCustomers(ids) {\n    return customers.filter((c) => ids.includes(c.id));\n  },\n\n  // Your team: who gets into the inbox, who can be assigned, who gets alert emails.\n  async listAgents() {\n    return development ? [DEVELOPMENT_AGENT] : [];\n  },\n\n  // Optional: a few lines about the account, next to each of its tickets.\n  async describeCustomer(customerId) {\n    if (customerId !== DEVELOPMENT_CUSTOMER.id) return [];\n    return [\n      { label: \"Plan\", value: \"Team, monthly\" },\n      { label: \"Customer since\", value: \"2024-03-12\" },\n    ];\n  },\n};\n",
+      "type": "registry:file",
+      "target": "lib/support/directory.ts"
+    },
+    {
+      "path": "registry/starter/lib/support/db.ts",
+      "content": "/**\n * The Postgres database the support tables live in, over DATABASE_URL.\n *\n * Already have a Drizzle client for Postgres? Return it instead: `export const db = () => yourDb;`\n * Any Drizzle Postgres driver works (postgres.js, node-postgres, Neon, PGlite).\n */\n\nimport { drizzle } from \"drizzle-orm/postgres-js\";\nimport postgres from \"postgres\";\n\ntype Database = ReturnType<typeof drizzle>;\n\n// Kept on globalThis so reloads in development reuse one pool instead of opening another.\nconst cache = globalThis as typeof globalThis & { supportDb?: Database };\n\nexport function db(): Database {\n  if (cache.supportDb) return cache.supportDb;\n  const url = process.env.DATABASE_URL?.trim();\n  if (!url) throw new Error(\"Set DATABASE_URL in your environment (.env.local in development).\");\n  // Behind a transaction pooler (Supabase on port 6543, PgBouncer), add `prepare: false`.\n  return (cache.supportDb = drizzle(postgres(url, { max: 10 })));\n}\n",
+      "type": "registry:file",
+      "target": "lib/support/db.ts"
+    },
+    {
+      "path": "registry/starter/lib/support/outbox.ts",
+      "content": "/**\n * Email that is printed instead of sent. It stands in for Resend until RESEND_API_KEY is set, so\n * the inbox, the portal and alerts work before your email is. Customers see replies in the\n * portal; nothing reaches a mailbox, and nothing arrives by email.\n */\n\nimport type { AlertEmail } from \"@/lib/support/alerts\";\nimport type { Channel } from \"@/lib/support/channel\";\nimport type { Address } from \"@/lib/support/types\";\n\n/** An email channel whose messages go to the server log. */\nexport function outboxChannel(options: { id: string; address: string }): Channel {\n  return {\n    id: options.id,\n    kind: \"email\",\n    identityKind: \"email\",\n    address: options.address,\n    capabilities: {\n      subject: true,\n      attachments: { maxBytes: 25 * 1024 * 1024, maxCount: 20 },\n      maxTextLength: null,\n      conversation: \"thread\",\n      replyWindowHours: null,\n      deliveryReceipts: false,\n      canStartConversation: true,\n    },\n    async send(message) {\n      const files = message.attachments?.length ? `\\n(${message.attachments.map((a) => a.filename).join(\", \")})` : \"\";\n      console.info(`[support] Not sent, no RESEND_API_KEY. Email to ${addresses(message.to)}: ${message.subject ?? \"\"}\\n${message.text}${files}`);\n      return { providerMessageId: `outbox-${message.id}`, status: \"sent\" };\n    },\n  };\n}\n\n/** Alert emails to the server log. */\nexport function outboxSender(): (email: AlertEmail) => Promise<void> {\n  return async (email) => {\n    console.info(`[support] Not sent, no RESEND_API_KEY. Alert to ${email.to}: ${email.subject}`);\n  };\n}\n\nfunction addresses(list: Address[]) {\n  return list.map((a) => a.address).join(\", \");\n}\n",
+      "type": "registry:file",
+      "target": "lib/support/outbox.ts"
+    },
+    {
+      "path": "registry/starter/lib/support/migrate.mjs",
+      "content": "/**\n * Creates and updates the support tables: `node lib/support/migrate.mjs`\n *\n * Runs each SQL file in lib/support/postgres in order, once, on DATABASE_URL (read from the\n * environment, else .env.local, else .env). Each file runs in a transaction and is recorded in\n * support_migrations, so running it again applies only the new files: run it after taking an\n * update that adds one.\n *\n * Use drizzle-kit for your own tables already? Generate migrations from the support schema there\n * instead: https://tendkit.softwaresavants.dev/docs/installation#drizzle-kit\n */\n\nimport { existsSync } from \"node:fs\";\nimport { readdir, readFile } from \"node:fs/promises\";\nimport postgres from \"postgres\";\n\nfor (const file of [\".env.local\", \".env\"]) {\n  // Values already in the environment win.\n  if (existsSync(file)) process.loadEnvFile(file);\n}\n\nconst url = process.env.DATABASE_URL?.trim();\nif (!url) {\n  console.error(\"Set DATABASE_URL in .env.local, or in the environment.\");\n  process.exit(1);\n}\n\nconst folder = new URL(\"./postgres/\", import.meta.url);\nconst files = (await readdir(folder)).filter((name) => /^\\d{4}_\\w+\\.sql$/.test(name)).sort();\nconst sql = postgres(url, { max: 1, onnotice: () => {} });\n\ntry {\n  // One migration run at a time, even when two deploys start together.\n  await sql`select pg_advisory_lock(hashtext('support_migrations'))`;\n  await sql`create table if not exists support_migrations (name text primary key, applied_at timestamptz not null default now())`;\n  const applied = new Set((await sql`select name from support_migrations`).map((row) => row.name));\n  const pending = files.filter((name) => !applied.has(name));\n  for (const name of pending) {\n    const text = await readFile(new URL(name, folder), \"utf8\");\n    await sql.begin(async (tx) => {\n      await tx.unsafe(text);\n      await tx`insert into support_migrations (name) values (${name})`;\n    });\n    console.log(`Applied ${name}`);\n  }\n  console.log(pending.length ? `Support tables are up to date (${pending.length} applied).` : \"Support tables are up to date.\");\n} catch (error) {\n  console.error(error instanceof Error ? error.message : error);\n  process.exitCode = 1;\n} finally {\n  await sql.end();\n}\n",
+      "type": "registry:file",
+      "target": "lib/support/migrate.mjs"
+    },
+    {
+      "path": "registry/starter/app/api/support/[...tendkit]/route.ts",
+      "content": "// The support API: the inbox, the portal, webhooks, cron and file downloads. Set up in lib/support.\nimport { handler } from \"@/lib/support\";\n\nexport { handler as GET, handler as POST };\n",
+      "type": "registry:file",
+      "target": "app/api/support/[...tendkit]/route.ts"
+    },
+    {
+      "path": "registry/starter/components/support/inbox-shell.tsx",
+      "content": "\"use client\";\n\nimport { Suspense, useMemo, useState, type ReactNode } from \"react\";\nimport Link from \"next/link\";\nimport { usePathname } from \"next/navigation\";\nimport { QueryClient, QueryClientProvider, useQuery } from \"@tanstack/react-query\";\nimport { cn } from \"@/lib/utils\";\nimport { Skeleton } from \"@/components/ui/skeleton\";\nimport { createSupportClient, getSupportSession } from \"@/components/support/fetch-client\";\nimport { SupportProvider } from \"@/components/support/provider\";\n\n/** Where the inbox is mounted. Change it here and move app/inbox to match. */\nconst BASE = \"/inbox\";\n\nconst LINKS = [\n  { href: BASE, label: \"Inbox\" },\n  { href: `${BASE}/insights`, label: \"Insights\" },\n  { href: `${BASE}/ai`, label: \"AI\" },\n];\n\n/** The layout of the agent's screens: data fetching and the links between them. */\nexport function InboxShell({ children }: { children: ReactNode }) {\n  const [queryClient] = useState(() => new QueryClient());\n  return (\n    <QueryClientProvider client={queryClient}>\n      <main className=\"mx-auto w-full max-w-6xl px-4 py-6\">\n        {/* The screens read the URL, which is only known when a request comes in. */}\n        <Suspense fallback={<Loading />}>\n          <Nav />\n          {children}\n        </Suspense>\n      </main>\n    </QueryClientProvider>\n  );\n}\n\n/** One agent screen, for the signed-in agent: the inbox's client and who is viewing. */\nexport function AgentScreen({ children }: { children: ReactNode }) {\n  const session = useQuery({ queryKey: [\"support-session\"], queryFn: () => getSupportSession(), retry: false, staleTime: Infinity });\n  const ai = session.data?.ai ?? false;\n  const client = useMemo(() => createSupportClient({ ai }), [ai]);\n\n  if (session.error) return <p className=\"py-24 text-center text-sm text-muted-foreground\">{session.error.message}</p>;\n  if (!session.data) return <Loading />;\n  return (\n    <SupportProvider\n      client={client}\n      viewerId={session.data.id}\n      inboxHref={BASE}\n      ticketHref={(id) => `${BASE}/${id}`}\n      aiSettingsHref={`${BASE}/ai`}\n    >\n      {children}\n    </SupportProvider>\n  );\n}\n\nfunction Nav() {\n  const pathname = usePathname();\n  // Tickets belong to the inbox.\n  const current = LINKS.findLast((link) => pathname.startsWith(link.href))?.href;\n  return (\n    <nav className=\"mb-6 flex gap-1 border-b\">\n      {LINKS.map((link) => (\n        <Link\n          key={link.href}\n          href={link.href}\n          aria-current={link.href === current ? \"page\" : undefined}\n          className={cn(\n            \"-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors\",\n            link.href === current ? \"border-foreground text-foreground\" : \"border-transparent text-muted-foreground hover:text-foreground\"\n          )}\n        >\n          {link.label}\n        </Link>\n      ))}\n    </nav>\n  );\n}\n\nfunction Loading() {\n  return (\n    <div className=\"space-y-3\">\n      <Skeleton className=\"h-9 w-48\" />\n      <Skeleton className=\"h-96\" />\n    </div>\n  );\n}\n",
+      "type": "registry:file",
+      "target": "components/support/inbox-shell.tsx"
+    },
+    {
+      "path": "registry/starter/components/support/portal-shell.tsx",
+      "content": "\"use client\";\n\nimport { Suspense, useState, type ReactNode } from \"react\";\nimport { QueryClient, QueryClientProvider } from \"@tanstack/react-query\";\nimport { createSupportPortalClient } from \"@/components/support/fetch-client\";\nimport { SupportPortalProvider } from \"@/components/support/provider\";\n\n/** Where the portal is mounted. Change it here and move app/support to match. */\nconst BASE = \"/support\";\n\n/** The customer's screens: data fetching and the portal's client, for the signed-in customer. */\nexport function PortalShell({ children }: { children: ReactNode }) {\n  const [queryClient] = useState(() => new QueryClient());\n  const [client] = useState(() => createSupportPortalClient());\n  return (\n    <QueryClientProvider client={queryClient}>\n      <SupportPortalProvider client={client} listHref={BASE} requestHref={(id) => `${BASE}/${id}`}>\n        <main className=\"mx-auto w-full max-w-3xl px-4 py-8\">\n          <Suspense>{children}</Suspense>\n        </main>\n      </SupportPortalProvider>\n    </QueryClientProvider>\n  );\n}\n",
+      "type": "registry:file",
+      "target": "components/support/portal-shell.tsx"
+    },
+    {
+      "path": "registry/starter/app/inbox/layout.tsx",
+      "content": "import type { Metadata } from \"next\";\nimport { InboxShell } from \"@/components/support/inbox-shell\";\n\nexport const metadata: Metadata = { title: \"Support inbox\" };\n\nexport default function Layout({ children }: { children: React.ReactNode }) {\n  return <InboxShell>{children}</InboxShell>;\n}\n",
+      "type": "registry:file",
+      "target": "app/inbox/layout.tsx"
+    },
+    {
+      "path": "registry/starter/app/inbox/page.tsx",
+      "content": "import { AgentScreen } from \"@/components/support/inbox-shell\";\nimport { SupportInbox } from \"@/components/support/support-inbox\";\n\nexport default function Page() {\n  return (\n    <AgentScreen>\n      <SupportInbox />\n    </AgentScreen>\n  );\n}\n",
+      "type": "registry:file",
+      "target": "app/inbox/page.tsx"
+    },
+    {
+      "path": "registry/starter/app/inbox/[id]/page.tsx",
+      "content": "\"use client\";\n\nimport { useParams } from \"next/navigation\";\nimport { AgentScreen } from \"@/components/support/inbox-shell\";\nimport { SupportTicket } from \"@/components/support/support-ticket\";\n\nexport default function Page() {\n  const { id } = useParams<{ id: string }>();\n  return (\n    <AgentScreen>\n      <SupportTicket key={id} ticketId={id} />\n    </AgentScreen>\n  );\n}\n",
+      "type": "registry:file",
+      "target": "app/inbox/[id]/page.tsx"
+    },
+    {
+      "path": "registry/starter/app/inbox/insights/page.tsx",
+      "content": "import { AgentScreen } from \"@/components/support/inbox-shell\";\nimport { SupportInsights } from \"@/components/support/support-insights\";\n\nexport default function Page() {\n  return (\n    <AgentScreen>\n      <div className=\"space-y-5\">\n        <h1 className=\"text-2xl font-semibold tracking-tight\">Insights</h1>\n        <SupportInsights />\n      </div>\n    </AgentScreen>\n  );\n}\n",
+      "type": "registry:file",
+      "target": "app/inbox/insights/page.tsx"
+    },
+    {
+      "path": "registry/starter/app/inbox/ai/page.tsx",
+      "content": "\"use client\";\n\nimport { AgentScreen } from \"@/components/support/inbox-shell\";\nimport { useSupport } from \"@/components/support/provider\";\nimport { SupportAiSettings } from \"@/components/support/support-ai-settings\";\n\nexport default function Page() {\n  return (\n    <AgentScreen>\n      <div className=\"space-y-5\">\n        <h1 className=\"text-2xl font-semibold tracking-tight\">AI</h1>\n        <AiSettings />\n      </div>\n    </AgentScreen>\n  );\n}\n\nfunction AiSettings() {\n  const { client } = useSupport();\n  if (client.ai) return <SupportAiSettings />;\n  return (\n    <p className=\"max-w-prose text-sm text-muted-foreground\">\n      Copilot is off. Set SUPPORT_AI_MODEL and AI_GATEWAY_API_KEY, or pass your own model in lib/support/index.ts, then\n      restart the server.\n    </p>\n  );\n}\n",
+      "type": "registry:file",
+      "target": "app/inbox/ai/page.tsx"
+    },
+    {
+      "path": "registry/starter/app/support/layout.tsx",
+      "content": "import type { Metadata } from \"next\";\nimport { PortalShell } from \"@/components/support/portal-shell\";\n\nexport const metadata: Metadata = { title: \"Support\" };\n\nexport default function Layout({ children }: { children: React.ReactNode }) {\n  return <PortalShell>{children}</PortalShell>;\n}\n",
+      "type": "registry:file",
+      "target": "app/support/layout.tsx"
+    },
+    {
+      "path": "registry/starter/app/support/page.tsx",
+      "content": "\"use client\";\n\nimport { useState } from \"react\";\nimport { Plus } from \"lucide-react\";\nimport { Button } from \"@/components/ui/button\";\nimport { SupportRequests } from \"@/components/support/support-requests\";\n\nexport default function Page() {\n  const [open, setOpen] = useState(false);\n  return (\n    <div className=\"space-y-6\">\n      <div className=\"flex items-end justify-between gap-4\">\n        <div>\n          <h1 className=\"text-2xl font-semibold tracking-tight\">Support</h1>\n          <p className=\"mt-1 text-sm text-muted-foreground\">Your requests, and our replies.</p>\n        </div>\n        <Button onClick={() => setOpen(true)}>\n          <Plus />\n          New request\n        </Button>\n      </div>\n      <SupportRequests newRequestOpen={open} onNewRequestOpenChange={setOpen} />\n    </div>\n  );\n}\n",
+      "type": "registry:file",
+      "target": "app/support/page.tsx"
+    },
+    {
+      "path": "registry/starter/app/support/[id]/page.tsx",
+      "content": "\"use client\";\n\nimport { useParams } from \"next/navigation\";\nimport { SupportRequest } from \"@/components/support/support-requests\";\n\nexport default function Page() {\n  const { id } = useParams<{ id: string }>();\n  return <SupportRequest key={id} id={id} />;\n}\n",
+      "type": "registry:file",
+      "target": "app/support/[id]/page.tsx"
+    },
+    {
+      "path": "registry/starter/data.gitignore",
+      "content": "# Attachments that lib/support keeps on disk. They stay out of git.\n*\n!.gitignore\n",
+      "type": "registry:file",
+      "target": "~/.data/.gitignore"
+    }
+  ],
+  "envVars": {
+    "DATABASE_URL": "postgres://postgres:postgres@localhost:5432/postgres",
+    "SUPPORT_FILES_SECRET": "",
+    "CRON_SECRET": "",
+    "APP_URL": "http://localhost:3000",
+    "RESEND_API_KEY": "",
+    "RESEND_WEBHOOK_SECRET": "",
+    "SUPPORT_EMAIL_ADDRESS": "",
+    "SUPPORT_REPLY_ADDRESS": "",
+    "SUPPORT_ALERTS_FROM": "",
+    "SUPPORT_AI_MODEL": "",
+    "AI_GATEWAY_API_KEY": ""
+  },
+  "type": "registry:item"
+}
