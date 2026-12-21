@@ -3117,7 +3117,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     try {
       if (!(await auditSettings()).views) return;
       const at = now();
-      await store.insertAuditView(
+      await store.insertAuditOnce(
         {
           at,
           actor: "agent",
@@ -3690,9 +3690,31 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
   /**
    * Records that someone signed in to your app but isn't on the support team was refused.
    * `createSupportHandler` calls it for each 403; call it from your own API layer the same way.
+   * At most one entry per person every 30 minutes.
    */
   async function recordRefusedSignIn(input: { agentId: string; context?: RequestContext | null }) {
-    await record({ agentId: input.agentId || null, action: "access.refused", targetType: "agent", targetId: input.agentId || null, data: { reason: "not_on_team" }, context: input.context });
+    if (!input.agentId) return;
+    // One entry per person every 30 minutes, so an inbox left polling can't flood the log.
+    try {
+      const at = now();
+      await store.insertAuditOnce(
+        {
+          at,
+          actor: "agent",
+          agentId: input.agentId,
+          action: "access.refused",
+          targetType: "agent",
+          targetId: input.agentId,
+          ticketId: null,
+          data: { reason: "not_on_team" },
+          ip: input.context?.ip?.slice(0, 100) || null,
+          userAgent: input.context?.userAgent?.slice(0, 300) || null,
+        },
+        new Date(at.getTime() - VIEW_EVERY_MS)
+      );
+    } catch (error) {
+      log("error", "audit: an entry couldn't be recorded (is 0014_audit applied?)", { action: "access.refused", error: String(error) });
+    }
   }
 
   /** An agent's role and what it allows, for the screens: `agent/session` returns it. Doesn't call the directory. */

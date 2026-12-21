@@ -133,6 +133,7 @@ export const AUDIT_DEFAULTS: AuditSettings = { retentionDays: 365, views: true }
 export const AUDIT_MIN_DAYS = 30;
 export const AUDIT_MAX_DAYS = 3650;
 /** One "ticket.viewed" per agent and ticket within this window. */
+/** Ticket views and refused sign-ins: at most one entry per agent and target in this time. */
 export const VIEW_EVERY_MS = 30 * 60_000;
 /** The most rows one export holds. */
 export const AUDIT_EXPORT_MAX = 10_000;

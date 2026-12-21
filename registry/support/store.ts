@@ -174,8 +174,11 @@ export interface SupportStore {
    */
 
   insertAudit(entry: NewAuditEntry): Promise<void>;
-  /** Inserts a "ticket.viewed" entry unless the same agent has one on the same ticket at or after `since`. False when it didn't. */
-  insertAuditView(entry: NewAuditEntry, since: Date): Promise<boolean>;
+  /**
+   * Inserts the entry unless one with the same action, agent and target is at or after `since`:
+   * ticket views and refused sign-ins, at most one per 30 minutes. False when it didn't.
+   */
+  insertAuditOnce(entry: NewAuditEntry, since: Date): Promise<boolean>;
   /** Newest first, then by id. `before`: only entries older than that cursor position. */
   listAudit(query: AuditQuery): Promise<AuditEntry[]>;
   /** Deletes the entries recorded before `before`. Returns how many. */

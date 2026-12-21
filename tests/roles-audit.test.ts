@@ -246,6 +246,20 @@ describe("the audit log", () => {
     for (const agentId of ["agent_k", "agent_v"]) await expect(t.support.listAudit({ agentId })).rejects.toMatchObject({ code: "forbidden" });
   });
 
+  it("records a refused sign-in once per person every 30 minutes, however often they call", async () => {
+    const t = await setup();
+    for (let i = 0; i < 5; i++) await t.support.recordRefusedSignIn({ agentId: "usr_mallory", context: CONTEXT });
+    t.advance(1000);
+    await t.support.recordRefusedSignIn({ agentId: "usr_lucas" });
+    t.advance(29 * 60_000);
+    await t.support.recordRefusedSignIn({ agentId: "usr_mallory" });
+    t.advance(2 * 60_000);
+    await t.support.recordRefusedSignIn({ agentId: "usr_mallory" });
+    const refused = await audit(t, { action: "access.refused" });
+    expect(refused.map((e) => e.agentId)).toEqual(["usr_mallory", "usr_lucas", "usr_mallory"]);
+    expect(refused.at(-1)).toMatchObject({ targetId: "usr_mallory", ip: CONTEXT.ip, data: { reason: "not_on_team" } });
+  });
+
   it("exports CSV, and records the export with its filters", async () => {
     const t = await setup();
     const ticketId = await receive(t);

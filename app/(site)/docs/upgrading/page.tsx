@@ -93,7 +93,7 @@ export default function Upgrading() {
         </li>
         <li>
           <strong>Your own <code>SupportStore</code>.</strong> Add the methods under &quot;Audit log&quot; in{" "}
-          <code>store.ts</code>: <code>insertAudit</code>, <code>insertAuditView</code>, <code>listAudit</code>,{" "}
+          <code>store.ts</code>: <code>insertAudit</code>, <code>insertAuditOnce</code>, <code>listAudit</code>,{" "}
           <code>deleteAudit</code>, <code>getAuditSettings</code> and <code>saveAuditSettings</code>. Inside{" "}
           <code>transaction</code>, <code>insertAudit</code> must not undo the change it records when it fails.
         </li>

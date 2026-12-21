@@ -156,7 +156,7 @@ export default function Roles() {
           { name: "listAudit", type: "({ agentId, actor?, action?, target?, from?, to?, cursor?, limit? }) => { items, next }", description: "Newest first, 50 a page (up to 200). target matches a ticket's id or the id of what an entry is about." },
           { name: "exportAudit", type: "({ agentId, …filters }) => { filename, csv, rows, truncated }", description: "The same entries as CSV, up to 10,000. Cells a spreadsheet would run as a formula are escaped. Recorded as audit.exported, with its filters." },
           { name: "getAuditSettings / updateAuditSettings", type: "({ agentId, retentionDays?, views? })", description: "How long entries are kept and whether ticket views are recorded. Changing them is recorded with before and after." },
-          { name: "recordRefusedSignIn", type: "({ agentId, context? })", description: "Someone signed in to your app who isn't on the team. The API route calls it for each 403." },
+          { name: "recordRefusedSignIn", type: "({ agentId, context? })", description: "Someone signed in to your app who isn't on the team. The API route calls it for each 403; it records at most one entry per person every 30 minutes." },
         ]}
       />
 
@@ -171,7 +171,7 @@ export default function Roles() {
         <li>Every agent write: replies (with their delivery), notes, assigning, status, customers and contacts, uploads, scheduled replies, follow-ups on a ticket, writing first, Copilot, approved answers, outreach.</li>
         <li>Every settings change, with each field&apos;s before and after.</li>
         <li>Actions run or skipped, broadcasts, exports and deletions, and what Autopilot and follow-ups sent on their own.</li>
-        <li>Refusals: sign-ins of people not on the team (<code>access.refused</code>) and writes a role doesn&apos;t allow (<code>access.denied</code>).</li>
+        <li>Refusals: sign-ins of people not on the team (<code>access.refused</code>, at most one per person every 30 minutes) and writes a role doesn&apos;t allow (<code>access.denied</code>).</li>
         <li>Ticket views, at most one per agent per ticket every 30 minutes.</li>
       </ul>
       <p>

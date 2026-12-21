@@ -647,12 +647,12 @@ function buildStore(db: Db, created: Created | null): SupportStore {
       created?.audit.push(id);
     },
 
-    async insertAuditView(entry, since) {
-      if (!entry.agentId || !entry.ticketId) return false;
+    async insertAuditOnce(entry, since) {
+      if (!entry.agentId || !entry.targetId) return false;
       const [seen] = await db
         .select({ id: supportAudit.id })
         .from(supportAudit)
-        .where(and(eq(supportAudit.ticketId, entry.ticketId), eq(supportAudit.agentId, entry.agentId), eq(supportAudit.action, "ticket.viewed"), gte(supportAudit.at, since)))
+        .where(and(eq(supportAudit.targetId, entry.targetId), eq(supportAudit.agentId, entry.agentId), eq(supportAudit.action, entry.action), gte(supportAudit.at, since)))
         .limit(1);
       if (seen) return false;
       await store.insertAudit(entry);
