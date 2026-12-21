@@ -19,6 +19,7 @@ const LINKS: { href: string; label: string; needs?: SupportPermission }[] = [
   { href: `${BASE}/insights`, label: "Insights" },
   { href: `${BASE}/ai`, label: "AI" },
   { href: `${BASE}/follow-ups`, label: "Follow-ups", needs: "settings" },
+  { href: `${BASE}/sla`, label: "SLAs", needs: "settings" },
   { href: `${BASE}/audit`, label: "Audit log", needs: "audit" },
 ];
 

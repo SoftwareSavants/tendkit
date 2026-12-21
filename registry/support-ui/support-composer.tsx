@@ -602,7 +602,7 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
                   <Button type="button" variant="outline" size="sm" disabled={!canSend} onClick={() => trySend("solved")}>
                     {t("composer.sendAndSolve")}
                   </Button>
-                  {canSchedule && <SendLaterMenu disabled={!canSend} onSchedule={(sendAt) => trySend("waiting", sendAt)} />}
+                  {canSchedule && <SendLaterMenu disabled={!canSend} nextOpeningAt={detail.nextOpeningAt} onSchedule={(sendAt) => trySend("waiting", sendAt)} />}
                   <Button type="button" size="sm" disabled={!canSend} onClick={() => trySend("waiting")} className="gap-2">
                     {send.isPending && <Loader2 className="size-4 animate-spin" />}
                     {t("composer.send")}

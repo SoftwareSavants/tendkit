@@ -12,6 +12,8 @@ import {
 } from "drizzle-orm/pg-core";
 import type { FollowUpSettings } from "../follow-ups";
 import type { AuditSettings } from "../audit";
+import type { BusinessHours } from "../hours";
+import type { SlaClocksJson, SlaSettings } from "../sla";
 
 /*
  * Support tables. Ids that point into your product (customer, user, agent) are text so this
@@ -254,6 +256,8 @@ export const supportSettings = pgTable("support_settings", {
   id: text("id").primaryKey().default("default"),
   followUps: jsonb("follow_ups").$type<FollowUpSettings | null>(),
   audit: jsonb("audit").$type<AuditSettings | null>(),
+  hours: jsonb("hours").$type<BusinessHours | null>(),
+  sla: jsonb("sla").$type<SlaSettings | null>(),
   updatedBy: text("updated_by"),
   updatedAt: updatedAt(),
 });
@@ -314,6 +318,35 @@ export const supportAudit = pgTable(
   ]
 );
 
+/**
+ * Each ticket's SLA clocks (`sla.ts`), moved on every change to the ticket. `version` is bumped on
+ * each save, so two runs never both send one warning. `check_at`: when `runScheduled` looks again.
+ */
+export const supportSla = pgTable(
+  "support_sla",
+  {
+    ticketId: uuid("ticket_id")
+      .primaryKey()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    rule: text("rule"),
+    clocks: jsonb("clocks").$type<SlaClocksJson>().notNull(),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    /** firstReply | nextReply | resolution */
+    dueTarget: text("due_target"),
+    checkAt: timestamp("check_at", { withTimezone: true }),
+    status: text("status").notNull(),
+    messageAt: timestamp("message_at", { withTimezone: true }).notNull(),
+    /** met | breached */
+    firstReply: text("first_reply"),
+    resolution: text("resolution"),
+    nextRepliesMet: integer("next_replies_met").notNull().default(0),
+    nextRepliesBreached: integer("next_replies_breached").notNull().default(0),
+    version: integer("version").notNull().default(1),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("support_sla_check_idx").on(t.checkAt)]
+);
+
 export const supportSchema = {
   supportContacts,
   supportContactIdentities,
@@ -328,4 +361,5 @@ export const supportSchema = {
   supportSettings,
   supportFollowUps,
   supportAudit,
+  supportSla,
 };

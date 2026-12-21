@@ -57,6 +57,7 @@ export default function Screens() {
         { id: "writing-first", title: "Writing first" },
         { id: "send-later", title: "Send later" },
         { id: "follow-ups", title: "Follow-ups" },
+        { id: "slas", title: "SLAs and business hours" },
         { id: "audit-log", title: "Audit log" },
         { id: "ai", title: "AI" },
         { id: "translations", title: "Translations" },
@@ -193,6 +194,27 @@ export default function Screens() {
           { name: "getFollowUpSettings", type: "() => Promise<FollowUpSettings>", description: "support.getFollowUpSettings." },
           { name: "updateFollowUpSettings", type: "(Partial<FollowUpSettings>) => Promise<FollowUpSettings>", description: "support.updateFollowUpSettings with your signed-in agent's id. Admins only." },
           { name: "setFollowUp", type: "({ ticketId, off?, at? }) => Promise<FollowUp | null>", description: "support.setFollowUp with your signed-in agent's id. Adds Change, Turn off and Turn on." },
+        ]}
+      />
+
+      <H2 id="slas">SLAs and business hours</H2>
+      <p>
+        Mount <code>SupportSlaSettings</code> from <code>sla.tsx</code> on a settings page (the starter&apos;s is at{" "}
+        <code>/inbox/sla</code>). It sets your business hours (each day&apos;s ranges, the time zone and holidays) and
+        your targets: the defaults, rules by urgency, channel or customer tier, when to warn and what to do when a target
+        is missed. Each half saves on its own. Rules by urgency and raising urgency show only with AI.
+      </p>
+      <p>
+        With SLAs on, the ticket&apos;s sidebar lists each target with the time left, Paused, Met or Missed, and the
+        inbox marks a ticket with the target due soonest, in red once missed. Insights adds an SLAs section. With
+        business hours on and your team closed, Send later offers &quot;At the next opening&quot;.{" "}
+        <code>createSupportClient</code> has the four methods; leave them off your own client and the settings page
+        renders nothing, apart from the marks.
+      </p>
+      <Props
+        rows={[
+          { name: "getBusinessHours / getSlaSettings", type: "() => Promise<BusinessHours | SlaSettings>", description: "support.getBusinessHours and support.getSlaSettings." },
+          { name: "updateBusinessHours / updateSlaSettings", type: "(Partial<...>) => Promise<...>", description: "The update methods with your signed-in agent's id. Admins only (the settings permission)." },
         ]}
       />
 

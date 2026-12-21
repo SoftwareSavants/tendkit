@@ -114,7 +114,7 @@ export default function Roles() {
           { name: "copilot", type: "admin, agent", description: "Drafts, rewrites, voice, answering Copilot's questions, discarding a draft, correcting topic or urgency, gaps, articles, acknowledging a spike." },
           { name: "answers / actions / outreach", type: "admin, agent", description: "Save approved answers; run or skip an action; send, dismiss or stop outreach." },
           { name: "brakes", type: "admin, agent", description: "Stop Autopilot, switch a topic or outreach kind off, stop a held reply, flag what went out on its own." },
-          { name: "settings", type: "admin", description: "AI settings, guidance, knowledge sync, actions on or off, follow-up settings." },
+          { name: "settings", type: "admin", description: "AI settings, guidance, knowledge sync, actions on or off, follow-up settings, business hours and SLA targets." },
           { name: "autopilot", type: "admin", description: "Switch a topic or outreach kind on, start Autopilot again, change its thresholds. canManage still applies." },
           { name: "broadcast / delete / audit", type: "admin", description: "Message everyone behind a spike; delete an approved answer; read, export and set the audit log." },
         ]}

@@ -28,6 +28,8 @@ export function SupportFollowUpSettings() {
   const { client, t } = useSupport();
   const queryClient = useQueryClient();
   const settings = useQuery({ queryKey: ["support", "follow-ups"], queryFn: () => client.getFollowUpSettings!(), enabled: Boolean(client.getFollowUpSettings) });
+  // With business hours on, follow-ups wait for the next opening instead of the night rule.
+  const hours = useQuery({ queryKey: ["support", "business-hours"], queryFn: () => client.getBusinessHours!(), enabled: Boolean(client.getBusinessHours) });
   const [form, setForm] = useState<FollowUpSettings | null>(null);
   const saved = settings.data;
   useEffect(() => {
@@ -178,7 +180,7 @@ export function SupportFollowUpSettings() {
         </div>
       </section>
 
-      {on && <p className="text-sm text-muted-foreground">{t("followUps.settings.night")}</p>}
+      {on && <p className="text-sm text-muted-foreground">{t(hours.data?.enabled ? "followUps.settings.opening" : "followUps.settings.night")}</p>}
 
       <div className="flex items-center gap-3 border-t pt-4">
         <Button type="button" disabled={!dirty || save.isPending} onClick={() => save.mutate(form)}>

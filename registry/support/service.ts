@@ -47,6 +47,26 @@ import {
   type FollowUpSettings,
 } from "./follow-ups";
 import type { FollowUpPatch } from "./store";
+import { HOURS_DEFAULTS, businessCalendar, checkBusinessHours, type BusinessHours } from "./hours";
+import {
+  SLA_DEFAULTS,
+  advanceSla,
+  checkSlaSettings,
+  needsTier,
+  needsUrgency,
+  slaPolicy,
+  slaView,
+  type SlaAlert,
+  type SlaClockView,
+  type SlaFacts,
+  type SlaSettings,
+  type SlaState,
+  type SlaTarget,
+  type SlaView,
+} from "./sla";
+
+/** How follow-ups move a time outside business hours: to the next opening, or null for the night rule. */
+type Opening = ((at: Date) => Date) | null;
 import {
   AUDIT_ACTORS,
   AUDIT_DEFAULTS,
@@ -169,6 +189,8 @@ export type SupportAiContext = {
    * and the message, marked failed, when the channel didn't take it. Never throws.
    */
   sendUnattended(input: { ticketId: string; text: string; signature: string | null }): Promise<Message | null>;
+  /** Copilot changed a ticket's urgency, or reopened it: its SLA is worked out again. Never throws. */
+  refreshSla(ticketId: string): Promise<void>;
   /** Your `notify`, for what Copilot finds on its own (a spike). Never throws. */
   notify(notification: SupportNotification): Promise<void>;
   /**
@@ -227,6 +249,11 @@ export interface SupportAiEngine<Api = unknown> {
   /** Runs `work` after the response when the engine has `defer`, otherwise now. Never throws. */
   background(work: () => Promise<void>): Promise<void>;
   listDetails(ticketIds: string[]): Promise<Map<string, { urgency: Urgency | null; summary: string | null; draftReady: boolean }>>;
+  /**
+   * An SLA escalation: raises the ticket's urgency one step (low, normal, high, urgent), kept like
+   * an agent's correction. Null when it's urgent already. Optional: without it, urgency isn't raised.
+   */
+  raiseUrgency?(ticketId: string): Promise<{ from: Urgency | null; to: Urgency } | null>;
   runScheduled(): Promise<Record<string, unknown>>;
   /** `support.signal`. */
   signal(input: SignalInput): Promise<SignalResult>;
@@ -357,7 +384,15 @@ export type SupportNotification =
    * `FollowUpSettings.solveAfterDays`). `followUps`: how many went out. The built-in alerts don't
    * email it.
    */
-  | { type: "ticket.solved_by_follow_ups"; ticket: Ticket; followUps: number };
+  | { type: "ticket.solved_by_follow_ups"; ticket: Ticket; followUps: number }
+  /** An SLA target is close: `warnAt` percent of it has gone and `dueAt` is when it's missed. Sent once per target. */
+  | { type: "sla.warning"; ticket: Ticket; target: SlaTarget; dueAt: Date }
+  /**
+   * An SLA target was missed at `dueAt` while its clock ran. `escalated`: who the ticket was
+   * assigned to, and the urgency it was raised to, as your SLA settings say (null when not).
+   * `ticket` is as it is after that. Sent once per target (once per next reply).
+   */
+  | { type: "sla.breached"; ticket: Ticket; target: SlaTarget; dueAt: Date; escalated: { assignedTo: string | null; urgency: Urgency | null } };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyAiPlugin = SupportAiPlugin<any>;
@@ -414,7 +449,8 @@ export type SupportOptions<Ai extends AnyAiPlugin | undefined = AnyAiPlugin | un
   /**
    * Your team's time zone, IANA, such as "America/New_York". Default "UTC". "send at 9" and "send
    * tomorrow" are read in it, for agents without a `timeZone` in your directory, and follow-ups due
-   * at night (20:00 to 9:00 there) wait until 9:00.
+   * at night (20:00 to 9:00 there) wait until 9:00, unless you set business hours. Business hours
+   * are in it too, unless they name their own.
    */
   timeZone?: string;
   /**
@@ -449,6 +485,8 @@ export type TicketListItem = Ticket & {
   scheduledAt: Date | null;
   /** When its next follow-up goes out, or null when none will. */
   followUpAt: Date | null;
+  /** The SLA target the list shows: the running one due soonest, or a missed one. Null without one. */
+  sla: SlaClockView | null;
 };
 
 /** Where a ticket's follow-ups stand, for the ticket's screen. */
@@ -498,6 +536,10 @@ export type TicketDetail = {
   scheduledReplies: ScheduledReplyView[];
   /** Its follow-ups, or null when the team's settings don't send any for a ticket like this one. */
   followUp: FollowUpView | null;
+  /** Its SLA targets and where each stands, or null while SLAs are off. */
+  sla: SlaView | null;
+  /** With business hours, when they next open, for "Send at the next opening". Null while they're open, or without them. */
+  nextOpeningAt: Date | null;
 };
 
 export type PortalTicket = Pick<
@@ -692,6 +734,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
         return null;
       }),
     notify: safeNotify,
+    refreshSla: (ticketId) => trackSla(ticketId),
     alert: (input) => sendKeptAlert(input),
     startConversation: (input) => openConversation(input),
     startChannel: () => {
@@ -920,6 +963,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       previewAuthorId: authorId,
       ...(ticket.status === "open" ? { status: "waiting" as const } : {}),
     });
+    await trackSla(ticket.id);
     return { result: "recorded" as const, ticketId: ticket.id };
   }
 
@@ -1088,6 +1132,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     // Forwarded files came from the customer; files on a reply are the teammate's.
     const holder = forwarded ? outcome.customerMessage ?? outcome.teamMessage : outcome.teamMessage;
     if (holder) await saveInboundAttachments(outcome.ticket.id, holder.id, msg);
+    await trackSla(outcome.ticket.id);
     // A hand-off is new work for the team. An email the teammate started is waiting on the customer.
     if (outcome.customerMessage) {
       // A forwarded email still waits for its answer; one the teammate wrote to the customer doesn't.
@@ -1214,6 +1259,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
 
     const attachments = await saveInboundAttachments(outcome.ticket.id, outcome.message.id, msg);
     const message = { ...outcome.message, attachments };
+    if (!automated) await trackSla(outcome.ticket.id);
 
     if (!automated && outcome.ticket.status !== "spam") {
       await customerWrote(outcome.created ? "ticket.created" : "ticket.customer_replied", outcome.ticket, message, contact);
@@ -1951,6 +1997,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
         log("error", "ai: recording the reply failed", { ticketId: ticket.id, error: String(error) });
       }
     }
+    await trackSla(ticket.id);
     return { message, ticket: updated };
   }
 
@@ -2278,6 +2325,229 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     return "held" as const;
   }
 
+  // ------------------------------------------------------ business hours and SLAs
+
+  /** The team's business hours: as saved, else the defaults, which are off. A store without 0015 applied has the defaults. */
+  async function businessHours(): Promise<BusinessHours> {
+    try {
+      return (await store.getBusinessHours()) ?? HOURS_DEFAULTS;
+    } catch {
+      return HOURS_DEFAULTS;
+    }
+  }
+
+  /** Time counted in the team's business hours, or every minute without them. */
+  async function calendar() {
+    return businessCalendar(await businessHours(), timeZone);
+  }
+
+  /** How follow-ups move a time that falls outside business hours: to the next opening, or null for the night rule. */
+  async function openingRule(): Promise<Opening> {
+    const cal = await calendar();
+    return cal.limited ? (at: Date) => cal.nextOpening(at) : null;
+  }
+
+  /** The team's SLA settings: as saved, else the defaults, which are off. */
+  async function slaSettings(): Promise<SlaSettings> {
+    try {
+      return (await store.getSlaSettings()) ?? SLA_DEFAULTS;
+    } catch {
+      return SLA_DEFAULTS;
+    }
+  }
+
+  function getBusinessHours(): Promise<BusinessHours> {
+    return businessHours();
+  }
+
+  /**
+   * Changes the team's business hours: what's given replaces what's saved. Running SLA clocks and
+   * the next follow-ups are worked out again on the next `runScheduled`.
+   */
+  async function updateBusinessHours(input: Partial<BusinessHours> & { agentId: string; context?: RequestContext | null }): Promise<BusinessHours> {
+    await authorize(input.agentId, "settings", input.context);
+    const current = await businessHours();
+    const checked = checkBusinessHours({
+      enabled: input.enabled ?? current.enabled,
+      timeZone: input.timeZone !== undefined ? input.timeZone : current.timeZone,
+      week: input.week ?? current.week,
+      holidays: input.holidays ?? current.holidays,
+    });
+    if ("error" in checked) throw new SupportError("invalid", checked.error);
+    const at = now();
+    await store.transaction(async (tx) => {
+      await tx.saveBusinessHours(checked.hours, input.agentId, at);
+      await tx.recheckSla(at);
+      await tx.clearFollowUpTimes();
+      await record(
+        { agentId: input.agentId, action: "settings.business_hours", targetType: "setting", targetId: "business_hours", data: changes(current, checked.hours), context: input.context },
+        tx
+      );
+    });
+    return checked.hours;
+  }
+
+  function getSlaSettings(): Promise<SlaSettings> {
+    return slaSettings();
+  }
+
+  /**
+   * Changes the team's SLA settings: what's given replaces what's saved. Refused when a target is
+   * out of range, a rule has no condition, or `escalate.assignTo` isn't on the team. Switching
+   * SLAs on starts the clocks of open tickets from now; every open ticket's targets are worked out
+   * again on the next `runScheduled`.
+   */
+  async function updateSlaSettings(input: Partial<Omit<SlaSettings, "since">> & { agentId: string; context?: RequestContext | null }): Promise<SlaSettings> {
+    await authorize(input.agentId, "settings", input.context);
+    const current = await slaSettings();
+    const enabled = input.enabled ?? current.enabled;
+    const checked = checkSlaSettings({
+      enabled,
+      targets: input.targets ?? current.targets,
+      rules: input.rules ?? current.rules,
+      warnAt: input.warnAt !== undefined ? input.warnAt : current.warnAt,
+      escalate: input.escalate ?? current.escalate,
+      since: enabled && !current.enabled ? now() : current.since,
+    });
+    if ("error" in checked) throw new SupportError("invalid", checked.error);
+    const assignTo = checked.settings.escalate.assignTo;
+    if (assignTo && !(await agentsById()).has(assignTo)) throw new SupportError("invalid", "Choose someone on your team to assign missed tickets to.");
+    const at = now();
+    await store.transaction(async (tx) => {
+      await tx.saveSlaSettings(checked.settings, input.agentId, at);
+      await tx.recheckSla(at);
+      const { since: _before, ...before } = current;
+      const { since: _after, ...after } = checked.settings;
+      await record({ agentId: input.agentId, action: "settings.sla", targetType: "setting", targetId: "sla", data: changes(before, after), context: input.context }, tx);
+    });
+    return checked.settings;
+  }
+
+  /** What each ticket's SLA rules are matched against. Copilot's urgency and the directory's tiers are only read when a rule needs them. */
+  async function slaFacts(tickets: Ticket[], settings: SlaSettings) {
+    const urgencies = ai && needsUrgency(settings) ? await ai.listDetails(tickets.map((t) => t.id)).catch(() => new Map()) : new Map();
+    const customerIds = [...new Set(tickets.map((t) => t.customerId).filter((id): id is string => Boolean(id)))];
+    const tiers = new Map<string, string | null>();
+    if (needsTier(settings) && customerIds.length) {
+      try {
+        for (const customer of await directory.getCustomers(customerIds)) tiers.set(customer.id, customer.tier ?? null);
+      } catch (error) {
+        log("warn", "directory.getCustomers failed", { error: String(error) });
+      }
+    }
+    return new Map(
+      tickets.map((t): [string, SlaFacts] => [
+        t.id,
+        { urgency: urgencies.get(t.id)?.urgency ?? null, channelId: t.channelId, channelKind: channel(t.channelId)?.kind ?? null, tier: t.customerId ? (tiers.get(t.customerId) ?? null) : null },
+      ])
+    );
+  }
+
+  /**
+   * Moves each ticket's SLA clocks to now, saves them, and tells the team about warnings and
+   * breaches: only the save that wins acts, so each goes once. Returns what it told.
+   */
+  async function advanceTickets(entries: { ticket: Ticket; sla: SlaState | null }[], settings: SlaSettings) {
+    const counts = { warned: 0, breached: 0 };
+    if (!entries.length) return counts;
+    const cal = await calendar();
+    const facts = await slaFacts(entries.map((e) => e.ticket), settings);
+    for (const { ticket, sla } of entries) {
+      try {
+        // A ticket that wasn't open or waiting when SLAs came on, and has no clocks, gets none.
+        if (!sla && (ticket.status === "solved" || ticket.status === "spam")) continue;
+        const policy = slaPolicy(settings, facts.get(ticket.id)!);
+        const { state, alerts } = advanceSla({ ticket, state: sla, settings, policy, calendar: cal, now: now() });
+        if (!(await store.saveSlaState(state, sla?.version ?? 0))) continue;
+        for (const alert of alerts) {
+          await slaAlert(ticket, alert, settings);
+          counts[alert.kind === "warning" ? "warned" : "breached"]++;
+        }
+      } catch (error) {
+        log("error", "a ticket's SLA couldn't be updated", { ticketId: ticket.id, error: String(error) });
+      }
+    }
+    return counts;
+  }
+
+  /** After a change to a ticket: moves its SLA clocks. Never throws. */
+  async function trackSla(ticketId: string) {
+    try {
+      const settings = await store.getSlaSettings();
+      if (!settings?.enabled) return;
+      const ticket = await store.getTicket(ticketId);
+      if (!ticket) return;
+      const [sla = null] = await store.getSlaStates([ticket.id]);
+      await advanceTickets([{ ticket, sla }], settings);
+    } catch (error) {
+      log("warn", "a ticket's SLA couldn't be updated (is 0015_sla applied?)", { ticketId, error: String(error) });
+    }
+  }
+
+  /**
+   * A warning goes to the team as it is. A breach is recorded on the ticket, escalated as the
+   * settings say (assigned, urgency raised, both recorded in the audit log as the system), then told.
+   */
+  async function slaAlert(ticket: Ticket, alert: SlaAlert, settings: SlaSettings) {
+    if (alert.kind === "warning") {
+      await safeNotify({ type: "sla.warning", ticket, target: alert.target, dueAt: alert.dueAt });
+      return;
+    }
+    let current = ticket;
+    const escalated: { assignedTo?: string; urgency?: { from: Urgency | null; to: Urgency } } = {};
+    const assignTo = settings.escalate.assignTo;
+    if (assignTo && ticket.assigneeId !== assignTo && (await agentsById().catch(() => new Map<string, Agent>())).has(assignTo)) {
+      current = await store.updateTicket(ticket.id, { assigneeId: assignTo });
+      await store.insertEvent({ ticketId: ticket.id, type: "assigned", actorId: null, data: { from: ticket.assigneeId, to: assignTo, by: "sla" }, createdAt: now() });
+      escalated.assignedTo = assignTo;
+    }
+    if (settings.escalate.raiseUrgency && ai?.raiseUrgency) {
+      try {
+        const raised = await ai.raiseUrgency(ticket.id);
+        if (raised) escalated.urgency = raised;
+      } catch (error) {
+        log("error", "ai: raising a ticket's urgency failed", { ticketId: ticket.id, error: String(error) });
+      }
+    }
+    await store.insertEvent({ ticketId: ticket.id, type: "sla_breached", actorId: null, data: { target: alert.target, dueAt: alert.dueAt.toISOString(), ...escalated }, createdAt: now() });
+    if (escalated.assignedTo || escalated.urgency) {
+      await record({ actor: "system", agentId: null, action: "sla.escalated", targetType: "ticket", targetId: ticket.id, ticketId: ticket.id, data: { target: alert.target, ...escalated } });
+    }
+    await safeNotify({
+      type: "sla.breached",
+      ticket: current,
+      target: alert.target,
+      dueAt: alert.dueAt,
+      escalated: { assignedTo: escalated.assignedTo ?? null, urgency: escalated.urgency?.to ?? null },
+    });
+  }
+
+  /** Warns and escalates what is due, and moves the clocks of tickets changed outside the service. */
+  async function checkSla() {
+    const settings = await store.getSlaSettings();
+    if (!settings?.enabled) return { warned: 0, breached: 0 };
+    return advanceTickets(await store.listSlaCandidates({ now: now(), limit: 200 }), settings);
+  }
+
+  /** Each ticket's SLA, as the screens show it. Empty while SLAs are off, or without 0015. */
+  async function slaViews(tickets: Ticket[]) {
+    const views = new Map<string, SlaView>();
+    if (!tickets.length) return views;
+    try {
+      const settings = await store.getSlaSettings();
+      if (!settings?.enabled) return views;
+      const cal = await calendar();
+      const at = now();
+      for (const state of await store.getSlaStates(tickets.map((t) => t.id))) {
+        if (state.status === "spam") continue;
+        views.set(state.ticketId, slaView(state, cal, at));
+      }
+    } catch (error) {
+      log("warn", "SLAs couldn't be read (is 0015_sla applied?)", { error: String(error) });
+    }
+    return views;
+  }
+
   // ---------------------------------------------------------------- follow-ups
 
   /** The team's follow-up settings: as saved, else the defaults, which are off. */
@@ -2314,13 +2584,13 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
 
   const applies = (settings: FollowUpSettings, ticket: Ticket) => (followUpKind(ticket) === "reply" ? settings.enabled : settings.started);
 
-  function followUpView(ticket: Ticket, row: FollowUpState | null, settings: FollowUpSettings, scheduled: ScheduledReply[]): FollowUpView | null {
+  function followUpView(ticket: Ticket, row: FollowUpState | null, settings: FollowUpSettings, scheduled: ScheduledReply[], opening: Opening): FollowUpView | null {
     if (!applies(settings, ticket)) return null;
     const sequence = followUpSequence(ticket, row);
     const current = sequence && !sequence.fresh ? sequence : null;
     const held = ticket.status === "waiting" && scheduled.length > 0;
     return {
-      next: held ? null : planFollowUp({ ticket, row, settings, timeZone }),
+      next: held ? null : planFollowUp({ ticket, row, settings, timeZone, opening }),
       off: row?.off ?? false,
       changed: Boolean(current?.dueAt),
       stopped: current?.stopped ?? null,
@@ -2337,8 +2607,9 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       const settings = await store.getFollowUpSettings();
       if (!settings || (!settings.enabled && !settings.started)) return views;
       const rows = new Map((await store.getFollowUps(tickets.map((t) => t.id))).map((row) => [row.ticketId, row]));
+      const opening = await openingRule();
       for (const ticket of tickets) {
-        const view = followUpView(ticket, rows.get(ticket.id) ?? null, settings, scheduled.get(ticket.id) ?? []);
+        const view = followUpView(ticket, rows.get(ticket.id) ?? null, settings, scheduled.get(ticket.id) ?? [], opening);
         if (view) views.set(ticket.id, view);
       }
     } catch (error) {
@@ -2367,7 +2638,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       if (!row) throw sending();
     }
     if (input.at) {
-      const plan = planFollowUp({ ticket, row: { ...row, off: input.off ?? row.off, dueAt: null }, settings, timeZone });
+      const plan = planFollowUp({ ticket, row: { ...row, off: input.off ?? row.off, dueAt: null }, settings, timeZone, opening: await openingRule() });
       if (!plan) throw new SupportError("invalid", "No follow-up is coming on this ticket: it isn't waiting on the customer, or follow-ups are off for it.");
       if (!Number.isFinite(input.at.getTime()) || input.at <= at) throw new SupportError("invalid", "Choose a time in the future.");
       if (input.at.getTime() - at.getTime() > SCHEDULE_HORIZON_DAYS * DAY) throw new SupportError("invalid", `Choose a time within the next ${SCHEDULE_HORIZON_DAYS} days.`);
@@ -2394,7 +2665,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       context: input.context,
     });
     const scheduled = (await scheduledByTicket([ticket.id])).get(ticket.id) ?? [];
-    return followUpView(ticket, updated, settings, scheduled);
+    return followUpView(ticket, updated, settings, scheduled, await openingRule());
   }
 
   /**
@@ -2447,7 +2718,8 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     if (!sequence) return null;
     const row = sequence.fresh ? await store.startFollowUp(ticket.id, sequence.base, at) : found;
     if (!row) return null;
-    const plan = planFollowUp({ ticket, row, settings, timeZone });
+    const opening = await openingRule();
+    const plan = planFollowUp({ ticket, row, settings, timeZone, opening });
     if (!plan) return null;
     const expect = { baseAt: row.baseAt, step: row.step };
     // A reply scheduled on the ticket goes first. Once it has, the follow-ups count from it.
@@ -2460,7 +2732,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     if (!claimed) return null;
     // The ticket as it is now: anything written since it was listed stops this step.
     const current = await store.getTicket(ticket.id);
-    const still = current ? planFollowUp({ ticket: current, row: claimed, settings, timeZone }) : null;
+    const still = current ? planFollowUp({ ticket: current, row: claimed, settings, timeZone, opening }) : null;
     if (!current || !still || followUpSequence(current, claimed)?.fresh || still.action !== plan.action || still.step !== plan.step) {
       await store.finishFollowUp(ticket.id, {}, at);
       return null;
@@ -2520,6 +2792,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       await record({ actor: "follow-ups", action: "ticket.status_changed", targetType: "ticket", targetId: ticket.id, ticketId: ticket.id, data: { status: { from: ticket.status, to: "solved" }, followUps } }, tx);
       return solved;
     });
+    await trackSla(ticket.id);
     await safeNotify({ type: "ticket.solved_by_follow_ups", ticket: updated, followUps });
   }
 
@@ -2559,6 +2832,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       previewKind: "outbound",
       previewAuthorId: null,
     });
+    await trackSla(ticket.id);
     return message;
   }
 
@@ -2682,6 +2956,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       previewAuthorId: input.agentId,
     });
     if (input.agentId) await store.markRead(ticket.id, input.agentId, message.createdAt);
+    await trackSla(ticket.id);
     return { ticket: updated, message };
   }
 
@@ -2888,13 +3163,14 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
         await store.updateContact(contact.id, { blockedAt: input.status === "spam" ? at : null });
       }
     }
+    await trackSla(ticket.id);
     return updated;
   }
 
   async function linkCustomer(input: { ticketId: string; customerId: string | null; actorId: string; context?: RequestContext | null }) {
     await authorize(input.actorId, "link", input.context);
     const ticket = await getTicketOrThrow(input.ticketId);
-    return store.transaction(async (tx) => {
+    const linked = await store.transaction(async (tx) => {
       const updated = await tx.updateTicket(ticket.id, { customerId: input.customerId });
       // Link the person too, so their next emails land on this customer by themselves.
       await tx.updateContact(ticket.contactId, { customerId: input.customerId });
@@ -2911,6 +3187,9 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       );
       return updated;
     });
+    // The customer's tier may give the ticket other targets.
+    await trackSla(ticket.id);
+    return linked;
   }
 
   /**
@@ -2952,6 +3231,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       data: { contactId: { from: ticket.contactId, to: contact.id }, ...(customerId !== ticket.customerId ? { customerId: { from: ticket.customerId, to: customerId } } : {}) },
       context: input.context,
     });
+    if (customerId !== ticket.customerId) await trackSla(ticket.id);
     return updated;
   }
 
@@ -3017,6 +3297,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     const insights = ai ? await ai.listDetails(items.map((t) => t.id)) : new Map();
     const scheduled = await scheduledByTicket(items.map((t) => t.id));
     const followUps = await followUpsFor(items.filter((t) => t.status === "waiting"), scheduled);
+    const slas = await slaViews(items);
     const contactsById = new Map(contacts.map((c) => [c.id, c]));
     const customersById = new Map(customers.map((c) => [c.id, c]));
     const list: TicketListItem[] = items.map((ticket) => {
@@ -3036,6 +3317,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
           const next = followUps.get(ticket.id)?.next;
           return next?.action === "send" ? next.at : null;
         })(),
+        sla: slas.get(ticket.id)?.current ?? null,
       };
     });
     return { items: list, total };
@@ -3074,6 +3356,9 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     const scheduledReplies: ScheduledReplyView[] = [];
     const scheduled = await scheduledByTicket([ticket.id]);
     const followUp = (await followUpsFor([ticket], scheduled)).get(ticket.id) ?? null;
+    const sla = (await slaViews([ticket])).get(ticket.id) ?? null;
+    const cal = await calendar();
+    const nextOpeningAt = cal.limited && !cal.isOpen(now()) ? cal.nextOpening(now()) : null;
     for (const row of scheduled.get(ticket.id) ?? []) {
       const files = [];
       for (const fileId of row.attachmentIds) {
@@ -3110,6 +3395,8 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       suggestion: copilot.suggestion,
       scheduledReplies,
       followUp,
+      sla,
+      nextOpeningAt,
     };
   }
 
@@ -3188,7 +3475,19 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       customers: breakdown.customers.map(({ customerId, ...row }) => ({ customer: customersById.get(customerId) ?? { id: customerId, name: customerId }, ...row })),
       reopened: breakdown.reopened,
       late: breakdown.late,
+      sla: await slaTotals(from, to, before.from),
     };
+  }
+
+  /** The SLA tile's numbers, or null while SLAs are off (or without 0015). */
+  async function slaTotals(from: Date, to: Date, previousFrom: Date) {
+    try {
+      if (!(await store.getSlaSettings())?.enabled) return null;
+      return { current: await store.slaCounts({ from, to }), previous: await store.slaCounts({ from: previousFrom, to: from }) };
+    } catch (error) {
+      log("warn", "SLA totals couldn't be read (is 0015_sla applied?)", { error: String(error) });
+      return null;
+    }
   }
 
   async function attachmentUrl(id: string, access: { ticketId?: string; customerId?: string; userId?: string | null }) {
@@ -3340,6 +3639,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       });
       if (reopened) await store.insertEvent({ ticketId: ticket.id, type: "reopened", actorId: input.userId, data: {}, createdAt: at });
       await store.markRead(ticket.id, input.userId, at);
+      await trackSla(ticket.id);
       const contact = (await store.getContact(ticket.contactId))!;
       await customerWrote("ticket.customer_replied", updated, { ...message, attachments: [] }, contact);
       return { id: message.id };
@@ -3433,6 +3733,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
         }
         return { ticket: updated, message };
       });
+      await trackSla(result.ticket.id);
       const fresh = (await store.getContact(contact.id))!;
       await customerWrote("ticket.created", result.ticket, { ...result.message, attachments: [] }, fresh);
       return { id: result.ticket.id };
@@ -3549,6 +3850,13 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     } catch (error) {
       log("warn", "sending follow-ups failed (is 0013_follow_ups applied?)", { error: String(error) });
     }
+    // After both: a reply that just went out has met its target.
+    let sla: Awaited<ReturnType<typeof checkSla>> | null = null;
+    try {
+      sla = await checkSla();
+    } catch (error) {
+      log("warn", "checking SLAs failed (is 0015_sla applied?)", { error: String(error) });
+    }
     try {
       await store.deleteAgentTokens(new Date(now().getTime() - AGENT_TOKEN_KEEP_DAYS * DAY));
     } catch (error) {
@@ -3587,6 +3895,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       staleFailed: stale.length,
       ...scheduledSummary,
       ...followUpSummary,
+      ...(sla && sla.warned + sla.breached > 0 ? { sla } : {}),
       ...(auditDeleted ? { auditDeleted } : {}),
       ...(aiSummary ? { ai: aiSummary } : {}),
     };
@@ -3735,6 +4044,10 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     getFollowUpSettings,
     updateFollowUpSettings,
     setFollowUp,
+    getBusinessHours,
+    updateBusinessHours,
+    getSlaSettings,
+    updateSlaSettings,
     startTicket,
     listChannels,
     listContacts,

@@ -126,7 +126,9 @@ export type TicketEventType =
   /** A follow-up was due and couldn't go: `data` has `step` and `reason` (a `FollowUpStop`). */
   | "follow_up_skipped"
   /** An agent turned the ticket's follow-ups off or on (`data.off`), or chose when the next goes (`data.at`, null for the team's schedule). */
-  | "follow_ups_changed";
+  | "follow_ups_changed"
+  /** A target was missed while its clock ran: `data` has `target` (an `SlaTarget`), `dueAt`, and what the escalation did (`assignedTo`, `urgency`). */
+  | "sla_breached";
 
 export type TicketEvent = {
   id: string;
@@ -257,7 +259,12 @@ export type AgentToken = {
 
 export type NewAgentToken = Pick<AgentToken, "token" | "ticketId" | "agentId" | "purpose" | "messageId" | "suggestionId" | "createdAt">;
 
-export type CustomerSummary = { id: string; name: string };
+export type CustomerSummary = {
+  id: string;
+  name: string;
+  /** Optional: the customer's plan or tier, such as "enterprise". SLA rules can match it. */
+  tier?: string | null;
+};
 
 /** One line about a customer's account, from `directory.describeCustomer`. */
 export type AccountFact = { label: string; value: string; url?: string | null };

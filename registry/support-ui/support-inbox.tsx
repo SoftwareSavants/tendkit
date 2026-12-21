@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Ban, Check, CheckCheck, ChevronLeft, ChevronRight, Clock, Inbox, Loader2, Minus, Redo2, Search, SearchX, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { SlaBadge } from "./sla";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -721,6 +722,7 @@ function TicketRow({
               <span className="hidden @5xl:inline">{t("inbox.followUp", { when: formatSendAt(ticket.followUpAt, locale) })}</span>
             </span>
           )}
+          <SlaBadge sla={ticket.sla} />
         </div>
         <div className="hidden min-w-0 items-center gap-2 text-sm text-muted-foreground @3xl:col-start-4 @3xl:row-start-1 @3xl:flex" title={assignee}>
           {ticket.assignee ? (

@@ -112,6 +112,8 @@ export type TicketListItem = {
   scheduledAt?: DateLike | null;
   /** When its next follow-up goes out. */
   followUpAt?: DateLike | null;
+  /** Its SLA target the list shows: the running one due soonest, or a missed one. */
+  sla?: SlaClock | null;
 };
 
 /** A reply waiting to go out at `sendAt` (`support.scheduleReply`). It goes as its author's, whoever edits or sends it. */
@@ -197,7 +199,8 @@ export type TimelineEvent = {
     | "outreach_flagged"
     | "follow_up_sent"
     | "follow_up_skipped"
-    | "follow_ups_changed";
+    | "follow_ups_changed"
+    | "sla_breached";
   actorId: string | null;
   data: Record<string, unknown>;
   createdAt: DateLike;
@@ -237,6 +240,10 @@ export type TicketDetail = {
   scheduledReplies?: ScheduledReply[];
   /** Its follow-ups, or null when the team's settings send none for it. */
   followUp?: FollowUp | null;
+  /** Its SLA targets and where each stands, or null while SLAs are off. */
+  sla?: TicketSla | null;
+  /** With business hours, when they next open (null while open): "Send at the next opening". */
+  nextOpeningAt?: DateLike | null;
 };
 
 export type ListQuery = {
@@ -281,6 +288,53 @@ export type DaySeries = { opened: number; solved: number; backlog: number };
 export type TicketRef = { id: string; number: number; subject: string | null };
 
 /** `support.stats()`: a period next to the one before it. */
+export type SlaTarget = "firstReply" | "nextReply" | "resolution";
+
+/** One SLA target of a ticket. Minutes are business minutes. */
+export type SlaClock = {
+  target: SlaTarget;
+  minutes: number | null;
+  /** running: counting. paused: the ticket isn't open. met: done in time. breached: missed. */
+  state: "running" | "paused" | "met" | "breached";
+  dueAt: DateLike | null;
+  /** Business minutes left, negative once missed; null when it isn't running. */
+  leftMinutes: number | null;
+  metAt: DateLike | null;
+  breachedAt: DateLike | null;
+};
+
+/** `TicketDetail.sla`: the rule its targets come from (null for the defaults), and each target. */
+export type TicketSla = { rule: string | null; clocks: SlaClock[]; current: SlaClock | null };
+
+/** "HH:MM" to "HH:MM"; a range that ends at or before it starts runs past midnight. */
+export type OpeningRange = { from: string; to: string };
+
+/** `support.getBusinessHours()`. */
+export type BusinessHours = {
+  enabled: boolean;
+  /** IANA. Null: the time zone passed to `createSupport`. */
+  timeZone: string | null;
+  /** Seven days, Sunday first. */
+  week: OpeningRange[][];
+  /** "YYYY-MM-DD". */
+  holidays: string[];
+};
+
+export type SlaTargets = Record<SlaTarget, number | null>;
+
+/** `support.getSlaSettings()`. Targets are business minutes; rules are checked top to bottom. */
+export type SlaSettings = {
+  enabled: boolean;
+  targets: SlaTargets;
+  rules: { name: string; when: { urgency?: Urgency; channel?: string; tier?: string }; targets: Partial<SlaTargets> }[];
+  /** Percent of a target gone before the team is warned; null: no warnings. */
+  warnAt: number | null;
+  escalate: { assignTo: string | null; raiseUrgency: boolean };
+  since?: DateLike | null;
+};
+
+export type SlaCounts = Record<SlaTarget, { met: number; breached: number }>;
+
 export type SupportStats = {
   from: DateLike;
   to: DateLike;
@@ -294,6 +348,8 @@ export type SupportStats = {
   customers: { customer: Customer; tickets: number; before: number }[];
   reopened: (TicketRef & { at: DateLike })[];
   late: (TicketRef & { waitedMs: number; answered: boolean })[];
+  /** Met and missed SLA targets of the period's tickets, and the period before. Null or absent while SLAs are off. */
+  sla?: { current: SlaCounts; previous: SlaCounts } | null;
 };
 
 /** Many different customers raising one topic in a short window: a likely incident. */
@@ -766,6 +822,14 @@ export interface SupportClient {
   updateFollowUpSettings?(input: Partial<FollowUpSettings>): Promise<FollowUpSettings>;
   /** `support.setFollowUp`: `off` turns them off or on for the ticket, `at` moves the next one (null: the team's schedule). */
   setFollowUp?(input: { ticketId: string; off?: boolean; at?: Date | null }): Promise<FollowUp | null>;
+  /*
+   * Business hours and SLAs, for `SupportSlaSettings`. Saving needs the "settings" permission.
+   * Pass your signed-in agent's id as `agentId` on the server.
+   */
+  getBusinessHours?(): Promise<BusinessHours>;
+  updateBusinessHours?(input: Partial<BusinessHours>): Promise<BusinessHours>;
+  getSlaSettings?(): Promise<SlaSettings>;
+  updateSlaSettings?(input: Partial<Omit<SlaSettings, "since">>): Promise<SlaSettings>;
   /** `support.stats`: the numbers behind `SupportInsights`. Leave it off if you don't mount that screen. */
   stats?(input: { from: Date; to: Date; responseTargetMinutes: number }): Promise<SupportStats>;
   /*

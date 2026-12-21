@@ -63,6 +63,8 @@ const RECIPIENTS = [
   ["ticket.redrafted", "New suggested reply", "Only the agent who emailed the answers."],
   ["reply.not_sent", "Your reply wasn't sent", "Only the agent whose alert it was, or who scheduled the reply, at their email from listAgents. Never at the address it came from: whoever sent it may have forged it."],
   ["reply.scheduled", "Reply scheduled", "Only the agent who scheduled it by email."],
+  ["sla.warning", "SLA target due soon", "The assignee, or everyone."],
+  ["sla.breached", "SLA target missed", "The assignee after any escalation, or everyone. Says who it was assigned to and the urgency it was raised to."],
 ];
 
 export default function Alerts() {

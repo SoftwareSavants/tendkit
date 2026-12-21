@@ -2,6 +2,8 @@ import { sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text, unique } from "drizzle-orm/sqlite-core";
 import type { FollowUpSettings } from "../follow-ups";
 import type { AuditSettings } from "../audit";
+import type { BusinessHours } from "../hours";
+import type { SlaClocksJson, SlaSettings } from "../sla";
 
 /*
  * Support tables for SQLite and Cloudflare D1. Same shape as the Postgres schema: ids that point
@@ -252,6 +254,8 @@ export const supportSettings = sqliteTable("support_settings", {
   id: text("id").primaryKey().default("default"),
   followUps: text("follow_ups", { mode: "json" }).$type<FollowUpSettings | null>(),
   audit: text("audit", { mode: "json" }).$type<AuditSettings | null>(),
+  hours: text("hours", { mode: "json" }).$type<BusinessHours | null>(),
+  sla: text("sla", { mode: "json" }).$type<SlaSettings | null>(),
   updatedBy: text("updated_by"),
   updatedAt: updatedAt(),
 });
@@ -310,4 +314,33 @@ export const supportAudit = sqliteTable(
     index("support_audit_target_idx").on(t.targetId),
     index("support_audit_ticket_idx").on(t.ticketId, t.at),
   ]
+);
+
+/**
+ * Each ticket's SLA clocks (`sla.ts`), moved on every change to the ticket. `version` is bumped on
+ * each save, so two runs never both send one warning. `check_at`: when `runScheduled` looks again.
+ */
+export const supportSla = sqliteTable(
+  "support_sla",
+  {
+    ticketId: text("ticket_id")
+      .primaryKey()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    rule: text("rule"),
+    clocks: text("clocks", { mode: "json" }).$type<SlaClocksJson>().notNull(),
+    dueAt: ms("due_at"),
+    /** firstReply | nextReply | resolution */
+    dueTarget: text("due_target"),
+    checkAt: ms("check_at"),
+    status: text("status").notNull(),
+    messageAt: ms("message_at").notNull(),
+    /** met | breached */
+    firstReply: text("first_reply"),
+    resolution: text("resolution"),
+    nextRepliesMet: integer("next_replies_met").notNull().default(0),
+    nextRepliesBreached: integer("next_replies_breached").notNull().default(0),
+    version: integer("version").notNull().default(1),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("support_sla_check_idx").on(t.checkAt)]
 );

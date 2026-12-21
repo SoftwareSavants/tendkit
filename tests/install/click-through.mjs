@@ -152,6 +152,21 @@ try {
     await agent.getByText(/turned follow-ups off/).waitFor();
   });
 
+  await step("SLAs: the team sets business hours and a first reply target", async () => {
+    await agent.goto(`${base}/inbox/sla`);
+    await agent.getByRole("switch", { name: "Count SLA time in business hours" }).click();
+    await agent.getByRole("button", { name: "Save business hours" }).click();
+    await agent.getByText("Saved", { exact: true }).waitFor();
+    await agent.getByRole("switch", { name: "Track SLA targets" }).click();
+    await agent.getByRole("spinbutton", { name: "First reply" }).fill("2");
+    await agent.getByRole("button", { name: "Save targets" }).click();
+    // The business hours' "Saved" is still shown above.
+    await agent.getByText("Saved", { exact: true }).nth(1).waitFor();
+    await agent.reload();
+    const target = await agent.getByRole("spinbutton", { name: "First reply" }).inputValue();
+    if (target !== "2") throw new Error(`The first reply target reads ${target}`);
+  });
+
   await step("audit log: the admin filters it and changes how long it is kept", async () => {
     await agent.goto(`${base}/inbox/audit`);
     await agent.getByRole("heading", { name: "Audit log" }).waitFor();

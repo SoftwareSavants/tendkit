@@ -99,6 +99,10 @@ export default function Insights() {
           missed your response target, and the longest waits among them.
         </li>
         <li>
+          <strong>SLAs.</strong> With <a href="/docs/service#slas">SLA targets</a> on, the share of first replies, next
+          replies and resolutions that met their targets, counted in business hours, against the period before.
+        </li>
+        <li>
           <strong>Volume.</strong> Tickets opened and solved per day and the backlog at the end of each day, for every
           channel or one. From 60 days up, the charts show a week per bar.
         </li>
@@ -152,8 +156,8 @@ export default function Insights() {
         </li>
         <li>
           <strong>A missed target</strong> is a ticket opened in the period whose first reply took longer than{" "}
-          <code>responseTargetMinutes</code>, or that is open and still waiting past it. Time is wall-clock: there are no
-          business hours.
+          <code>responseTargetMinutes</code>, or that is open and still waiting past it. Time is wall-clock here: the
+          SLAs section counts business hours.
         </li>
         <li>
           <strong>Backlog</strong> is rebuilt from when tickets were opened and last solved, so a ticket that was

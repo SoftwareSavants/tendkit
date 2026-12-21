@@ -33,6 +33,7 @@ import { RunActionDialog } from "./actions";
 import { AutopilotMark, OutreachMark, autopilotMark, outreachMark } from "./autopilot";
 import { ScheduledReplies } from "./send-later";
 import { FollowUpMark, TicketFollowUp, describeFollowUpEvent, followUpMark } from "./follow-ups";
+import { TicketSla, describeSlaEvent } from "./sla";
 
 /** One ticket: the conversation, the reply box, and the customer next to it. */
 export function SupportTicket({ ticketId }: { ticketId: string }) {
@@ -433,7 +434,7 @@ function Timeline({ detail, agents }: { detail: TicketDetail; agents: Agent[] })
 
 function describeEvent(event: TimelineEvent, t: ReturnType<typeof useSupport>["t"], locale: string, agentName: (id: string | null) => string | null) {
   const actor = agentName(event.actorId) ?? t("ticket.events.system");
-  const followUp = describeFollowUpEvent(event, t, locale, actor);
+  const followUp = describeFollowUpEvent(event, t, locale, actor) ?? describeSlaEvent(event, t);
   if (followUp) return followUp;
   switch (event.type) {
     case "assigned": {
@@ -683,6 +684,8 @@ function CustomerSidebar({ detail }: { detail: TicketDetail }) {
             />
           )}
         </section>
+
+        <TicketSla detail={detail} />
 
         {detail.accountFacts && detail.accountFacts.length > 0 && (
           <section className="p-4">

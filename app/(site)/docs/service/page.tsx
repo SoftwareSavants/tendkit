@@ -74,6 +74,26 @@ const FOLLOW_UPS = `await support.updateFollowUpSettings({
   solveAfterDays: 0, // solved as the last one goes
 });`;
 
+const SLA = `await support.updateBusinessHours({
+  agentId: agent.id,
+  enabled: true,
+  timeZone: "America/New_York",
+  week: [[], ...Array(5).fill([{ from: "09:00", to: "17:00" }]), []], // Sunday first
+  holidays: ["2026-12-25"],
+});
+
+await support.updateSlaSettings({
+  agentId: agent.id,
+  enabled: true,
+  targets: { firstReply: 240, nextReply: 480, resolution: 2880 }, // business minutes
+  rules: [
+    { name: "Enterprise", when: { tier: "enterprise" }, targets: { firstReply: 60 } },
+    { name: "WhatsApp", when: { channel: "whatsapp" }, targets: { firstReply: 30, nextReply: 60 } },
+  ],
+  warnAt: 80, // percent of a target gone
+  escalate: { assignTo: "agent_priya", raiseUrgency: false },
+});`;
+
 export default function Service() {
   return (
     <DocsShell
@@ -87,6 +107,7 @@ export default function Service() {
         { id: "methods", title: "Methods" },
         { id: "send-later", title: "Send later" },
         { id: "follow-ups", title: "Follow-ups" },
+        { id: "slas", title: "SLAs and business hours" },
         { id: "errors", title: "Errors" },
       ]}
     >
@@ -115,7 +136,7 @@ export default function Service() {
           { name: "replyAll", type: "boolean", default: "true", description: "Replies copy everyone else on the latest email, minus your addresses and your team. Agents can change it per reply." },
           { name: "reopenWindowDays", type: "number", default: "14", description: "A reply within this many days reopens a solved ticket; later replies open a new one that links back." },
           { name: "maxAttachmentBytes", type: "number", default: "25 MB", description: "Larger inbound files are skipped; larger uploads are refused." },
-          { name: "timeZone", type: "string", default: '"UTC"', description: <>Your team&apos;s IANA time zone, such as &quot;America/New_York&quot;. An emailed &quot;send at 9&quot; is read in it for agents without a <code>timeZone</code> in your directory (see <a href="#send-later">Send later</a>), and a follow-up due between 20:00 and 9:00 there waits until 9:00 (see <a href="#follow-ups">Follow-ups</a>).</> },
+          { name: "timeZone", type: "string", default: '"UTC"', description: <>Your team&apos;s IANA time zone, such as &quot;America/New_York&quot;. An emailed &quot;send at 9&quot; is read in it for agents without a <code>timeZone</code> in your directory (see <a href="#send-later">Send later</a>), a follow-up due between 20:00 and 9:00 there waits until 9:00 (see <a href="#follow-ups">Follow-ups</a>), and it&apos;s the default for business hours (see <a href="#slas">SLAs and business hours</a>).</> },
           { name: "defaultRole", type: '"admin" | "agent" | "viewer"', default: '"admin"', description: <>The role of an agent your directory returns without one, so an inbox that upgrades without roles works as before. See <Link href="/docs/roles">Roles and audit log</Link>.</> },
           { name: "permissions", type: "{ [permission]: role[] }", description: <>Changes which roles may do what. Admins always keep every permission. See <Link href="/docs/roles#permissions">Permissions</Link>.</> },
           { name: "ai", type: "supportAi({ model, store, … })", description: <>Optional triage, summaries and suggested replies. See <Link href="/docs/ai">AI</Link>.</> },
@@ -153,6 +174,8 @@ export default function Service() {
           { name: "ticket.redrafted", type: "{ ticket, message, contact, suggestion, agentId, replyAddresses }", description: "For agentId only: Copilot drafted again with the answers they emailed from an alert. Nothing was sent to the customer." },
           { name: "reply.not_sent", type: "{ ticket, agentId, reason, noted, via, error, from, command? }", description: "For agentId only, at their address from your directory, never at from: what was emailed to an alert's address, or a reply they scheduled (via \"scheduled\"), didn't reach the customer. reason says why, including wrong_sender, unverified and expired for mail that couldn't be trusted; from is the address it came from (null for emailed answers handled later and for scheduled replies); noted is true when their words were kept as an internal note; command is the \"send at …\" line when reason is unclear because of it." },
           { name: "reply.scheduled", type: "{ ticket, agentId, scheduledReply, timeZone }", description: "For agentId only: their email to an alert's address scheduled a reply. scheduledReply.sendAt is when it goes; timeZone is the one the time was read in, to show it." },
+          { name: "sla.warning", type: "{ ticket, target, dueAt }", description: "An SLA target (firstReply, nextReply or resolution) is due soon: warnAt percent of it has gone. Once per target per ticket (per customer message for nextReply). See SLAs and business hours." },
+          { name: "sla.breached", type: "{ ticket, target, dueAt, escalated }", description: "A target was missed at dueAt while its clock ran. escalated: { assignedTo, urgency }, what your escalation did (null when nothing). Once per target per ticket. Usually goes to the assignee, or everyone when unassigned." },
           { name: "ticket.solved_by_follow_ups", type: "{ ticket, followUps }", description: "The customer stayed quiet through the ticket's follow-ups and the sequence solved it. followUps is how many went out. emailAlerts doesn't email it." },
         ]}
       />
@@ -181,12 +204,13 @@ export default function Service() {
       <Props
         rows={[
           { name: "handleWebhook", type: "(channelId, request) => Response", description: <>For your webhook route. See <Link href="/docs/webhooks">Webhooks</Link>.</> },
-          { name: "runScheduled", type: "() => Promise<summary>", description: "Polls channels, renews subscriptions, sends scheduled replies and follow-ups that are due, fails sends that never finished, removes alert reply addresses older than 90 days (they work for 30) and audit log entries past their retention. With AI, also retries answers emailed to an alert, sends alerts that waited five minutes for their draft, handles queued messages, the daily knowledge sync and memory review, held Autopilot replies, the spike check, and outreach that is waiting to be drafted or due to send." },
+          { name: "runScheduled", type: "() => Promise<summary>", description: "Polls channels, renews subscriptions, sends scheduled replies and follow-ups that are due, warns of SLA targets due soon and escalates missed ones, fails sends that never finished, removes alert reply addresses older than 90 days (they work for 30) and audit log entries past their retention. With AI, also retries answers emailed to an alert, sends alerts that waited five minutes for their draft, handles queued messages, the daily knowledge sync and memory review, held Autopilot replies, the spike check, and outreach that is waiting to be drafted or due to send." },
           { name: "ingest", type: "(channelId, event)", description: "Feed an event directly, for tests or custom transports." },
           { name: "listTickets / getTicket / counts", type: "", description: "What the inbox and ticket screens read. getTicket includes accountFacts from your directory's describeCustomer." },
           { name: "reply / retry / addNote", type: "", description: "Send a reply (status and attachments included), retry a failed one, or add an internal note." },
           { name: "scheduleReply / editScheduledReply / sendScheduledReply / cancelScheduledReply", type: "", description: <>A reply that waits for a better time. See <a href="#send-later">Send later</a>.</> },
           { name: "getFollowUpSettings / updateFollowUpSettings / setFollowUp", type: "", description: <>Follow-ups to customers who went quiet, and a ticket&apos;s own. See <a href="#follow-ups">Follow-ups</a>.</> },
+          { name: "getBusinessHours / updateBusinessHours / getSlaSettings / updateSlaSettings", type: "", description: <>When your team is open, and its reply and resolution targets. See <a href="#slas">SLAs and business hours</a>.</> },
           { name: "startTicket", type: "({ to, text, agentId, channelId?, customerId?, cc?, subject?, attachmentIds? }) => { ticket, message }", description: <>Opens a ticket by writing to a customer first: Waiting on customer, assigned to the agent, sent like a reply. <code>to</code> is <code>{"{ contactId }"}</code> or <code>{"{ address, name? }"}</code>. See <Link href="/docs/proactive#start-a-conversation">Start a conversation</Link>.</> },
           { name: "listChannels", type: "() => { id, kind, address, identityKind, capabilities, startBlockedReason, default }[]", description: <>Your channels, with whether your team can write first on each (<code>startBlockedReason</code> is null, &quot;needs_template&quot; or &quot;not_supported&quot;) and which one a new conversation uses by default.</> },
           { name: "listContacts", type: "({ customerId?, search?, limit? }) => { id, name, identities, customer }[]", description: "A customer's people, or the people matching a search: who a new conversation can go to. Blocked people are left out. Empty without a customer or a search; limit defaults to 20, at most 50." },
@@ -259,7 +283,7 @@ export default function Service() {
         message from your team, counting from it, and never while a reply is scheduled on the ticket: once that goes,
         they count from it. A message from the customer moves the ticket to Open and stops them; any reply from your
         team starts again at the first step. A step due between 20:00 and 9:00 in your <code>timeZone</code> waits until
-        9:00. Each step is claimed before it is sent, so two runs that overlap never both send it, and a step is never
+        9:00, or, with <a href="#slas">business hours</a> on, until your next opening. Each step is claimed before it is sent, so two runs that overlap never both send it, and a step is never
         sent twice: one the channel didn&apos;t take stays on the ticket marked failed, to retry, and the ticket
         isn&apos;t solved then. When a step can&apos;t go (the channel&apos;s reply window has closed, as WhatsApp&apos;s
         24 hours, the channel is gone, there is no address, or the text is too long), nothing is sent, the ticket says
@@ -287,6 +311,58 @@ export default function Service() {
       <Callout title="Not yet: follow-ups Copilot writes">
         Each step is a template your team writes. Drafting a step from the conversation with Copilot, held for an
         agent to approve, is planned and not built.
+      </Callout>
+
+      <H2 id="slas">SLAs and business hours</H2>
+      <p>
+        Business hours say when your team is open; SLA targets say how fast each ticket should get its first reply,
+        each next reply and its resolution. Both are your team&apos;s settings, kept in the core store, and start off:
+        until you switch them on, nothing changes. They work without AI.
+      </p>
+      <Code title="Weekdays 9 to 5 in New York, and faster targets for some tickets" lang="ts" code={SLA} />
+      <Props
+        rows={[
+          { name: "hours.enabled", type: "boolean", default: "false", description: "SLA clocks count only open time, follow-ups due while you're closed go at the next opening, and Send later offers it." },
+          { name: "hours.timeZone", type: "string | null", default: "null", description: "An IANA time zone. Null: createSupport's timeZone." },
+          { name: "hours.week", type: "{ from, to }[][]", required: true, description: "Seven days, Sunday first, each with up to four ranges in 24-hour \"HH:MM\". A day with none is closed. A range that ends before it starts, or at 24:00, runs past midnight. Ranges can't overlap. Daylight saving time is handled: 9:00 is 9:00 all year." },
+          { name: "hours.holidays", type: "string[]", default: "[]", description: "Dates (\"YYYY-MM-DD\") you're closed, up to 200. A range that starts on one doesn't open." },
+          { name: "sla.enabled", type: "boolean", default: "false", description: "Track targets. Tickets already open when you switch it on count from that moment." },
+          { name: "sla.targets", type: "{ firstReply, nextReply, resolution }", required: true, description: "Business minutes, 1 to 43,200, or null for no target. Defaults: 4, 8 and 72 hours." },
+          { name: "sla.rules", type: "{ name, when, targets }[]", default: "[]", description: "Up to 20, checked in order: the first whose when matches gives its targets, a target it leaves out is the default. when takes urgency (needs AI), channel (a channel's id or kind) and tier (the customer's, from your directory's getCustomers), all of which must match, ignoring case." },
+          { name: "sla.warnAt", type: "number | null", default: "80", description: "Send sla.warning when this percent of a target has gone, 50 to 95. Null: no warnings." },
+          { name: "sla.escalate", type: "{ assignTo, raiseUrgency }", default: "{ null, false }", description: "When a target is missed: assign the ticket to this agent (who must be on your team), and raise its urgency one step (needs AI). Recorded in the audit log as the system." },
+        ]}
+      />
+      <p>
+        Each ticket has up to three clocks. First reply runs from the customer&apos;s first message to your team&apos;s
+        first reply (a conversation your team started has none); next reply runs from a customer message that came after
+        a reply to the reply after it; resolution runs until the ticket is solved and carries on if it&apos;s reopened.
+        A clock runs only while the ticket is Open: waiting on the customer pauses it, and so do Solved and Spam. The
+        clocks move with every change to the ticket, and <code>runScheduled</code> catches the rest: it sends{" "}
+        <code>sla.warning</code> and <code>sla.breached</code>, each once per target (once per next reply), even when two
+        runs overlap, and escalates. A missed target is a <code>sla_breached</code> event on the ticket. A target met
+        late is recorded but not announced. The customer&apos;s <code>tier</code> is an optional field your directory
+        returns from <code>getCustomers</code>.
+      </p>
+      <Props
+        rows={[
+          { name: "getBusinessHours / getSlaSettings", type: "() => BusinessHours | SlaSettings", description: "As saved, else the defaults: off, with weekdays 9:00 to 17:00 and the default targets ready to switch on." },
+          { name: "updateBusinessHours", type: "({ agentId, enabled?, timeZone?, week?, holidays? }) => BusinessHours", description: "Needs the settings permission. What's given replaces what's saved. Refused with a message when the time zone is unknown, a time isn't HH:MM, ranges overlap, or a date isn't valid." },
+          { name: "updateSlaSettings", type: "({ agentId, enabled?, targets?, rules?, warnAt?, escalate? }) => SlaSettings", description: "Needs the settings permission. Refused with a message when a target is out of range, a rule has no condition, or assignTo isn't on your team. SlaSettings.since is when SLAs were last switched on." },
+        ]}
+      />
+      <p>
+        <code>getTicket</code> returns <code>sla</code> (null while SLAs are off): <code>rule</code> (the matching
+        rule&apos;s name, or null), <code>clocks</code> (each <code>{"{ target, minutes, state, dueAt, leftMinutes, metAt, breachedAt }"}</code>,
+        state <code>&quot;running&quot;</code>, <code>&quot;paused&quot;</code>, <code>&quot;met&quot;</code> or{" "}
+        <code>&quot;breached&quot;</code>) and <code>current</code>, the one due soonest or missed. It also returns{" "}
+        <code>nextOpeningAt</code>, when you open next if you&apos;re closed now. <code>listTickets</code> gives each
+        ticket <code>sla</code>, its current clock, and <code>stats</code> gives <code>sla</code>: targets met and missed
+        by tickets opened in the period, and the period before. SLAs need <code>0015_sla.sql</code>: see{" "}
+        <Link href="/docs/upgrading">Upgrading</Link>.
+      </p>
+      <Callout title="Not yet: a schedule per team">
+        One schedule covers your whole team. Hours for each team or brand come with teams.
       </Callout>
 
       <H2 id="errors">Errors</H2>

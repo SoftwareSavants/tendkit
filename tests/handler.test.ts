@@ -410,6 +410,45 @@ describe("send later over the route", () => {
   });
 });
 
+describe("business hours and SLAs over the route", () => {
+  it("save them as the signed-in agent, with every field checked, and show a ticket's clocks", async () => {
+    const t = await setup();
+    const app = mount(t.support);
+    const daniel = app.inbox("agent_a");
+    const week = [[], [{ from: "09:00", to: "17:00" }], [], [], [], [], []];
+    expect(await read(await app.handler(call("agent/updateBusinessHours", { enabled: true, timeZone: "Europe/Paris", week, holidays: ["2026-12-25"], updatedBy: "agent_k" })))).toEqual({
+      status: 200,
+      body: { enabled: true, timeZone: "Europe/Paris", week, holidays: ["2026-12-25"] },
+    });
+    const sla = await daniel.updateSlaSettings!({
+      enabled: true,
+      targets: { firstReply: 60, nextReply: 120, resolution: null },
+      rules: [{ name: "WhatsApp", when: { channel: "whatsapp" }, targets: { firstReply: 15 } }],
+      warnAt: 80,
+      escalate: { assignTo: "agent_k", raiseUrgency: false },
+    });
+    expect(sla).toMatchObject({ enabled: true, rules: [{ name: "WhatsApp", when: { channel: "whatsapp" }, targets: { firstReply: 15 } }] });
+    expect(await daniel.getBusinessHours!()).toMatchObject({ timeZone: "Europe/Paris" });
+    expect((await t.store.listAudit({ action: "settings.business_hours", limit: 5 }))[0]).toMatchObject({ agentId: "agent_a" });
+
+    const ticketId = await receive(t);
+    expect((await daniel.getTicket(ticketId)).sla).toMatchObject({ rule: null, clocks: [{ target: "firstReply", minutes: 60, state: "running" }] });
+
+    const refused: [string, unknown, string][] = [
+      ["agent/updateBusinessHours", { week: [[{ from: "09:00" }]] }, 'Missing "week[0][0].to".'],
+      ["agent/updateBusinessHours", { week: [[], [], [], [], [], [], [], []] }, '"week" can have at most 7 items.'],
+      ["agent/updateBusinessHours", { holidays: ["Christmas"] }, '"Christmas" isn\'t a date. Write holidays as YYYY-MM-DD.'],
+      ["agent/updateSlaSettings", { targets: { firstReply: 0, nextReply: null, resolution: null } }, '"targets.firstReply" must be a whole number from 1 to 43200.'],
+      ["agent/updateSlaSettings", { warnAt: 20 }, '"warnAt" must be a whole number from 50 to 95.'],
+      ["agent/updateSlaSettings", { rules: [{ name: "Fast", when: { urgency: "now" }, targets: {} }] }, '"rules[0].when.urgency" must be one of "low", "normal", "high", "urgent".'],
+    ];
+    for (const [path, body, message] of refused) {
+      expect(await read(await app.handler(call(path, body))), `${path} ${JSON.stringify(body)}`).toEqual({ status: 400, body: { error: { code: "invalid", message } } });
+    }
+    expect((await read(await app.handler(call("agent/getSlaSettings", undefined, { as: "usr_emma" })))).status).toBe(403);
+  });
+});
+
 describe("follow-ups over the route", () => {
   it("save the team's settings and change a ticket's, as the signed-in agent, with every field checked", async () => {
     const t = await setup();

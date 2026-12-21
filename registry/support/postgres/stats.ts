@@ -1,6 +1,6 @@
 import { and, count, desc, eq, gte, inArray, isNotNull, lt, max, ne, sql, type SQL } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
-import { distributionFromRanks, type Distribution, type PeriodBreakdown, type PeriodTotals, type StatsRange } from "../insights";
+import { distributionFromRanks, type Distribution, type PeriodBreakdown, type PeriodTotals, type SlaCounts, type StatsRange } from "../insights";
 import { supportEvents, supportTickets } from "./schema";
 
 /*
@@ -216,5 +216,29 @@ export async function periodBreakdown(db: Db, { from, to, now, targetMs, previou
     customers: top.map((row) => ({ customerId: row.customerId!, tickets: Number(row.tickets), before: before.get(row.customerId) ?? 0 })),
     reopened: reopened.map((row) => ({ ...row, at: row.at! })),
     late: late.map((row) => ({ ...row, answered: row.answered === 1 })),
+  };
+}
+
+/**
+ * SLA outcomes of the tickets opened in a range: each first reply and resolution met or missed,
+ * and the next replies counted on each ticket. One row, through `support_tickets_created_idx`.
+ */
+export async function slaCounts(db: Db, { from, to }: { from: Date; to: Date }): Promise<SlaCounts> {
+  const is = (column: string, value: string) => sql.raw(`coalesce(sum(case when s.${column} = '${value}' then 1 else 0 end), 0)`);
+  const [row] = await db
+    .select({
+      firstMet: num(is("first_reply", "met")),
+      firstBreached: num(is("first_reply", "breached")),
+      nextMet: num(sql`coalesce(sum(s.next_replies_met), 0)`),
+      nextBreached: num(sql`coalesce(sum(s.next_replies_breached), 0)`),
+      resolutionMet: num(is("resolution", "met")),
+      resolutionBreached: num(is("resolution", "breached")),
+    })
+    .from(sql`support_sla s join support_tickets t on t.id = s.ticket_id`)
+    .where(sql`t.created_at >= ${at(from)} and t.created_at < ${at(to)} and t.status <> 'spam'`);
+  return {
+    firstReply: { met: row?.firstMet ?? 0, breached: row?.firstBreached ?? 0 },
+    nextReply: { met: row?.nextMet ?? 0, breached: row?.nextBreached ?? 0 },
+    resolution: { met: row?.resolutionMet ?? 0, breached: row?.resolutionBreached ?? 0 },
   };
 }

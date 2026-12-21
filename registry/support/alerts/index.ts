@@ -59,8 +59,8 @@ const FILES_SHOWN = 10;
 /**
  * Who gets what:
  * - ticket.created, insights.spike: every agent with an email.
- * - ticket.customer_replied, message.failed: the assignee, or every agent when nobody (or no
- *   agent with an email) is assigned.
+ * - ticket.customer_replied, message.failed, sla.warning, sla.breached: the assignee, or every
+ *   agent when nobody (or no agent with an email) is assigned.
  * - ticket.assigned: the assignee, unless they assigned it to themselves.
  * - ticket.redrafted, reply.not_sent, reply.scheduled: that agent only, at their email from your directory.
  *
@@ -111,7 +111,12 @@ export function emailAlerts(options: EmailAlertsOptions): (notification: Support
       const to = recipients(notification, agents);
       if (!to.length) return;
       const customer = "contact" in notification ? await customerName(notification.ticket.customerId) : null;
-      const actor = notification.type === "ticket.assigned" ? (agents.find((a) => a.id === notification.actorId)?.name.trim() ?? null) : null;
+      const actor =
+        notification.type === "ticket.assigned"
+          ? (agents.find((a) => a.id === notification.actorId)?.name.trim() ?? null)
+          : notification.type === "sla.breached" && notification.escalated.assignedTo
+            ? (agents.find((a) => a.id === notification.escalated.assignedTo)?.name.trim() ?? null)
+            : null;
       // Alerts that can happen again for the same thing get a key of their own each time.
       const occurrence = crypto.randomUUID();
 
@@ -176,6 +181,8 @@ function recipients(n: SupportNotification, agents: Agent[]): Agent[] {
       return team;
     case "ticket.customer_replied":
     case "message.failed":
+    case "sla.warning":
+    case "sla.breached":
       return assigneeOrTeam(n.ticket);
     case "ticket.assigned":
       return n.assigneeId === n.actorId ? [] : only(n.assigneeId);
@@ -198,6 +205,9 @@ function keyOf(n: SupportNotification, occurrence: string) {
       return n.suggestion.id;
     case "insights.spike":
       return n.spike.id;
+    case "sla.warning":
+    case "sla.breached":
+      return `${n.ticket.id}/${n.target}/${new Date(n.dueAt).getTime()}`;
     default:
       return `${"ticket" in n ? n.ticket.id : ""}/${occurrence}`;
   }
@@ -253,6 +263,23 @@ function compose(n: SupportNotification, c: Compose): Composed {
       if (latest) blocks.push({ type: "quote", text: latest });
       blocks.push(open(blocks, t.openTicket, c.ticketUrl(n.ticket.id)));
       return { subject: ticketSubject(n.ticket, t), preview: by ? plain(by) : t.assigned, blocks, replyable: false };
+    }
+
+    case "sla.warning":
+    case "sla.breached": {
+      const warning = n.type === "sla.warning";
+      const due = fill(warning ? t.slaWarningDue : t.slaBreachedDue, { target: t.slaTargets[n.target], time: { text: c.date(new Date(n.dueAt), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short" }), strong: true } });
+      const blocks: Block[] = [{ type: "eyebrow", text: warning ? t.slaWarning : t.slaBreached }, { type: "paragraph", content: due }];
+      if (n.type === "sla.breached") {
+        const done: Inline[] = [];
+        if (c.actor) done.push(...fill(t.slaAssigned, { name: { text: snippet(c.actor, 100), strong: true, dir: textDirection(c.actor) } }));
+        if (n.escalated.urgency) done.push(...(done.length ? [" "] : []), ...fill(t.slaRaised, { urgency: t.urgencies[n.escalated.urgency] }));
+        if (done.length) blocks.push({ type: "paragraph", content: done });
+      }
+      const latest = n.ticket.previewKind === "inbound" ? clip(n.ticket.preview ?? "", MESSAGE_LIMIT).text : "";
+      if (latest) blocks.push({ type: "quote", text: latest });
+      blocks.push(open(blocks, t.openTicket, c.ticketUrl(n.ticket.id)));
+      return { subject: ticketSubject(n.ticket, t), preview: plain(due), blocks, replyable: false };
     }
 
     case "message.failed": {

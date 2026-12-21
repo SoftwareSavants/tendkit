@@ -110,7 +110,9 @@
       "autopilotFlagged": "{actor} flagged Autopilot's reply as wrong",
       "outreachFlagged": "{actor} flagged this message as wrong",
       "started": "{actor} started this conversation",
-      "startedAuto": "Sent automatically from a signal"
+      "startedAuto": "Sent automatically from a signal",
+      "slaBreached": "{target} target missed",
+      "urgencyRaised": "Urgency raised to {urgency} after a missed target"
     },
     "account": "Account",
     "message": "Message",
@@ -160,7 +162,8 @@
     "cancel": "Cancel",
     "cancelConfirm": "Discard this reply?",
     "discard": "Discard",
-    "keep": "Keep"
+    "keep": "Keep",
+    "nextOpening": "At the next opening"
   },
   "followUps": {
     "settings": {
@@ -189,7 +192,8 @@
       "solveDays": "days later, if nobody replied",
       "night": "Follow-ups due between 20:00 and 9:00 go at 9:00, in your team's time zone.",
       "save": "Save changes",
-      "saved": "Saved"
+      "saved": "Saved",
+      "opening": "Follow-ups due outside your business hours go at the next opening."
     },
     "next": "Follow-up {step} of {of} on {when}",
     "nextThenSolve": "Follow-up {step} of {of} on {when}, then solved",
@@ -217,6 +221,82 @@
       "moved": "{actor} moved the next follow-up to {when}",
       "reset": "{actor} put the next follow-up back on schedule",
       "solved": "Solved: no reply to the follow-ups"
+    }
+  },
+  "sla": {
+    "targets": {
+      "firstReply": "First reply",
+      "nextReply": "Next reply",
+      "resolution": "Resolution"
+    },
+    "heading": "SLA",
+    "rule": "Rule: {name}",
+    "target": "{time} target",
+    "left": "{time} left",
+    "due": "Due {when}",
+    "paused": "Paused",
+    "pausedHelp": "Paused while the ticket isn't open.",
+    "met": "Met",
+    "missed": "Missed",
+    "missedAt": "Missed {when}",
+    "badge": "{target} due {when}",
+    "badgeMissed": "{target} target missed",
+    "hours": {
+      "heading": "Business hours",
+      "enabled": "Count SLA time in business hours",
+      "enabledHelp": "Targets count only the time you're open. Follow-ups and Send later wait for the next opening.",
+      "timeZone": "Time zone",
+      "timeZonePlaceholder": "The inbox's time zone",
+      "timeZoneHelp": "IANA, such as America/New_York. Leave it empty for the inbox's.",
+      "closed": "Closed",
+      "open": "Open on {day}",
+      "from": "Opens on {day}",
+      "to": "Closes on {day}",
+      "addRange": "Add hours on {day}",
+      "removeRange": "Remove these hours on {day}",
+      "overnight": "Hours that end before they start run past midnight.",
+      "holidays": "Holidays",
+      "holidaysHelp": "Closed all day.",
+      "holiday": "Holiday date",
+      "addHoliday": "Add",
+      "removeHoliday": "Remove {date}",
+      "save": "Save business hours"
+    },
+    "settings": {
+      "heading": "Targets",
+      "enabled": "Track SLA targets",
+      "enabledHelp": "Each ticket gets a first reply, next reply and resolution target. Clocks pause while a ticket waits on the customer.",
+      "defaults": "Default targets",
+      "defaultsHelp": "For every ticket no rule matches. Leave one empty for no target.",
+      "minutes": "minutes",
+      "hours": "hours",
+      "unit": "Unit of {target}",
+      "none": "None",
+      "inherit": "Default",
+      "rules": "Rules",
+      "rulesHelp": "Checked from the top: the first rule that matches a ticket gives its targets. Empty targets keep the default.",
+      "addRule": "Add a rule",
+      "newRule": "Rule {number}",
+      "ruleName": "Rule name",
+      "removeRule": "Remove {name}",
+      "moveUp": "Move {name} up",
+      "when": "When",
+      "urgency": "Urgency",
+      "anyUrgency": "Any urgency",
+      "channel": "Channel",
+      "channelPlaceholder": "email, whatsapp or a channel id",
+      "tier": "Customer tier",
+      "tierPlaceholder": "enterprise",
+      "warn": "Warn before a target is missed",
+      "warnOff": "Don't warn",
+      "warnAt": "When {percent}% of it has gone",
+      "escalate": "When a target is missed",
+      "escalateHelp": "The assignee is told, or everyone when nobody is assigned.",
+      "assignTo": "Assign the ticket to",
+      "nobody": "Keep the assignee",
+      "raiseUrgency": "Raise its urgency one step",
+      "save": "Save targets",
+      "saved": "Saved"
     }
   },
   "ai": {
@@ -621,6 +701,12 @@
       "stillWaiting": "{time}, still waiting",
       "answeredAfter": "answered after {time}"
     },
+    "sla": {
+      "heading": "SLAs",
+      "help": "Targets met or missed by tickets opened in this period. Targets still running aren't counted.",
+      "met": "Targets met",
+      "missed": "{count} missed"
+    },
     "quality": {
       "oneReply": "Solved in one reply",
       "oneReplyHelp": "{count} of {solved} solved tickets",
@@ -830,6 +916,9 @@
       "follow_up": {
         "sent": "Sent a follow-up"
       },
+      "sla": {
+        "escalated": "Escalated a missed SLA target"
+      },
       "suggestion": {
         "discarded": "Discarded a suggested reply"
       },
@@ -877,6 +966,8 @@
         "autopilot_topic": "Changed an Autopilot topic",
         "outreach_kind": "Changed an outreach kind",
         "follow_ups": "Changed follow-up settings",
+        "business_hours": "Changed business hours",
+        "sla": "Changed SLA targets",
         "audit": "Changed audit log settings"
       },
       "access": {

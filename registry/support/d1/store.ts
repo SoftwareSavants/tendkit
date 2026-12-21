@@ -16,9 +16,11 @@ import {
   supportReads,
   supportScheduledReplies,
   supportSettings,
+  supportSla,
   supportTickets,
 } from "./schema";
-import { periodBreakdown, periodTotals } from "./stats";
+import { periodBreakdown, periodTotals, slaCounts } from "./stats";
+import { clocksFromJson, clocksToJson, slaSettingsFromJson, type SlaState } from "../sla";
 
 // Any Drizzle SQLite database that runs queries asynchronously: D1, libSQL, a proxy.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -354,6 +356,7 @@ function buildStore(db: Db, created: Created | null): SupportStore {
 
     periodTotals: (range) => periodTotals(db, range),
     periodBreakdown: (range) => periodBreakdown(db, range),
+    slaCounts: (range) => slaCounts(db, range),
 
     async getChannelState(channelId) {
       const [row] = await db
@@ -685,6 +688,75 @@ function buildStore(db: Db, created: Created | null): SupportStore {
         .values({ id: "default", audit: settings, updatedBy: by, updatedAt: at })
         .onConflictDoUpdate({ target: supportSettings.id, set: { audit: settings, updatedBy: by, updatedAt: at } });
     },
+
+    async getBusinessHours() {
+      const [row] = await db.select({ hours: supportSettings.hours }).from(supportSettings).where(eq(supportSettings.id, "default")).limit(1);
+      return row?.hours ?? null;
+    },
+
+    async saveBusinessHours(hours, by, at) {
+      await db
+        .insert(supportSettings)
+        .values({ id: "default", hours, updatedBy: by, updatedAt: at })
+        .onConflictDoUpdate({ target: supportSettings.id, set: { hours, updatedBy: by, updatedAt: at } });
+    },
+
+    async getSlaSettings() {
+      const [row] = await db.select({ sla: supportSettings.sla }).from(supportSettings).where(eq(supportSettings.id, "default")).limit(1);
+      return slaSettingsFromJson(row?.sla);
+    },
+
+    async saveSlaSettings(settings, by, at) {
+      await db
+        .insert(supportSettings)
+        .values({ id: "default", sla: settings, updatedBy: by, updatedAt: at })
+        .onConflictDoUpdate({ target: supportSettings.id, set: { sla: settings, updatedBy: by, updatedAt: at } });
+    },
+
+    async getSlaStates(ticketIds) {
+      if (!ticketIds.length) return [];
+      const rows = await db.select().from(supportSla).where(inArray(supportSla.ticketId, ticketIds));
+      return rows.map(toSlaState);
+    },
+
+    async saveSlaState(state, expectVersion) {
+      const values = { ...state, clocks: clocksToJson(state.clocks), updatedAt: new Date() };
+      if (expectVersion === 0) {
+        const inserted = await db.insert(supportSla).values(values).onConflictDoNothing().returning({ id: supportSla.ticketId });
+        return inserted.length > 0;
+      }
+      const { ticketId, ...set } = values;
+      const updated = await db
+        .update(supportSla)
+        .set(set)
+        .where(and(eq(supportSla.ticketId, ticketId), eq(supportSla.version, expectVersion)))
+        .returning({ id: supportSla.ticketId });
+      return updated.length > 0;
+    },
+
+    async listSlaCandidates(query) {
+      const t = supportTickets;
+      const s = supportSla;
+      const active = (column: typeof t.status | typeof s.status) => inArray(column, ["open", "waiting"]);
+      const rows = await db
+        .select({ ticket: t, sla: s })
+        .from(t)
+        .leftJoin(s, eq(s.ticketId, t.id))
+        .where(
+          or(
+            and(isNull(s.ticketId), active(t.status)),
+            lte(s.checkAt, query.now),
+            and(or(active(t.status), active(s.status)), or(ne(s.status, t.status), ne(s.messageAt, t.lastMessageAt)))
+          )
+        )
+        .orderBy(asc(sql`coalesce(${s.checkAt}, ${t.lastMessageAt})`))
+        .limit(query.limit);
+      return rows.map((row) => ({ ticket: row.ticket as Ticket, sla: row.sla ? toSlaState(row.sla) : null }));
+    },
+
+    async recheckSla(now) {
+      await db.update(supportSla).set({ checkAt: now }).where(inArray(supportSla.status, ["open", "waiting"]));
+    },
   };
   return store;
 }
@@ -711,6 +783,17 @@ function toAuditEntry(row: typeof supportAudit.$inferSelect): AuditEntry {
     action: row.action as AuditEntry["action"],
     targetType: row.targetType as AuditTargetType | null,
     data: row.data ?? {},
+  };
+}
+
+function toSlaState(row: typeof supportSla.$inferSelect): SlaState {
+  return {
+    ...row,
+    clocks: clocksFromJson(row.clocks),
+    dueTarget: row.dueTarget as SlaState["dueTarget"],
+    status: row.status as SlaState["status"],
+    firstReply: row.firstReply as SlaState["firstReply"],
+    resolution: row.resolution as SlaState["resolution"],
   };
 }
 

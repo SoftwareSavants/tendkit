@@ -51,6 +51,8 @@ const GATED: Partial<Record<keyof SupportClient, SupportPermission>> = {
   sendScheduledReply: "reply",
   cancelScheduledReply: "reply",
   updateFollowUpSettings: "settings",
+  updateBusinessHours: "settings",
+  updateSlaSettings: "settings",
   setFollowUp: "follow_up",
   listAudit: "audit",
   exportAudit: "audit",

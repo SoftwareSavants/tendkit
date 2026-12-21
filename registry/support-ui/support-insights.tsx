@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScreenState } from "./parts";
 import { useSupport, toDate } from "./provider";
-import type { AiInsights, DateLike, DaySeries, Distribution, DraftShare, Spike, SupportStats, Urgency } from "./client";
+import type { AiInsights, DateLike, DaySeries, Distribution, DraftShare, SlaCounts, Spike, SupportStats, Urgency } from "./client";
 import { formatSpan, formatWhen } from "./format";
 import { BroadcastDialog } from "./outreach";
 
@@ -123,6 +123,7 @@ export function SupportInsights() {
       ) : (
         <div className={cn("space-y-10 transition-opacity", stats.isPlaceholderData && "opacity-60")}>
           <Speed data={data} days={days} />
+          <Sla data={data} days={days} />
           <Volume data={data} days={days} from={period.from} />
           <div className="grid gap-10 @3xl:grid-cols-2">
             <Team data={data} days={days} />
@@ -230,6 +231,48 @@ function TicketLinks({ title, tickets }: { title: string; tickets: { id: string;
         ))}
       </ul>
     </div>
+  );
+}
+
+const SLA_TARGETS = ["firstReply", "nextReply", "resolution"] as const;
+
+/** The share of targets met, or null when none finished. */
+function slaRate(counts: SlaCounts, only?: (typeof SLA_TARGETS)[number]) {
+  let met = 0;
+  let breached = 0;
+  for (const key of only ? [only] : SLA_TARGETS) {
+    met += counts[key].met;
+    breached += counts[key].breached;
+  }
+  const all = { met, breached };
+  return all.met + all.breached ? all.met / (all.met + all.breached) : null;
+}
+
+/** How the period's tickets did against their SLA targets. Only while SLAs are on. */
+function Sla({ data, days }: { data: SupportStats; days: Days }) {
+  const { t, locale } = useSupport();
+  if (!data.sla) return null;
+  const { current: now, previous: before } = data.sla;
+  const rate = (value: number | null, was: number | null) =>
+    value === null ? (
+      <span className="text-base font-normal text-muted-foreground">{t("insights.noData")}</span>
+    ) : (
+      <>
+        {percent(value, locale)}
+        <Delta now={value} before={was} days={days} better="higher" format={(v) => percent(v, locale)} />
+      </>
+    );
+  return (
+    <Section title={t("insights.sla.heading")} help={t("insights.sla.help")}>
+      <div className="grid grid-cols-2 overflow-hidden rounded-lg border bg-card @3xl:grid-cols-4">
+        <Tile label={t("insights.sla.met")} value={rate(slaRate(now), slaRate(before))} />
+        {SLA_TARGETS.map((target) => (
+          <Tile key={target} label={t(`sla.targets.${target}`)} value={rate(slaRate(now, target), slaRate(before, target))}>
+            {now[target].breached > 0 && t("insights.sla.missed", { count: number(now[target].breached, locale) })}
+          </Tile>
+        ))}
+      </div>
+    </Section>
   );
 }
 

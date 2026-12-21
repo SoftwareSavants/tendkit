@@ -27,6 +27,8 @@
  */
 
 import { FOLLOW_UP_MAX_DAYS, FOLLOW_UP_MAX_STEPS, FOLLOW_UP_MAX_TEXT, FOLLOW_UP_MAX_TRANSLATIONS } from "./follow-ups";
+import { HOURS_MAX_HOLIDAYS, HOURS_MAX_RANGES } from "./hours";
+import { SLA_MAX_MINUTES, SLA_MAX_NAME, SLA_MAX_RULES } from "./sla";
 import { SupportError, type Support } from "./service";
 import type { RequestContext } from "./audit";
 import type { SupportPermission, SupportRole } from "./roles";
@@ -532,6 +534,12 @@ function lookup<C>(table: Record<string, Method<C>>, name: string | undefined) {
 
 const address = shape({ address: text(320), name: optional(nullable(text(200))) });
 const attachmentIds = optional(list(uuid, 20));
+/** The three SLA targets, in business minutes, each checked with `wrap` (nullable, optional). */
+const slaTargets = <T>(wrap: (check: Check<number>) => Check<T>) => ({
+  firstReply: wrap(int(1, SLA_MAX_MINUTES)),
+  nextReply: wrap(int(1, SLA_MAX_MINUTES)),
+  resolution: wrap(int(1, SLA_MAX_MINUTES)),
+});
 const recipient = (value: unknown, path: string) =>
   isRecord(value) && Object.hasOwn(value, "contactId") ? shape({ contactId: uuid })(value, path) : shape({ address: text(320), name: optional(nullable(text(200))) })(value, path);
 const instruction = (value: unknown, path: string) =>
@@ -671,6 +679,57 @@ const agentMethods: Record<string, Method<AgentCall>> = {
   ),
   setFollowUp: method(shape({ ticketId: uuid, off: optional(bool), at: optional(nullable(date)) }), (input, c) =>
     c.support.setFollowUp({ ticketId: input.ticketId, agentId: c.agent.id, off: input.off, at: input.at, context: c.context })
+  ),
+  getBusinessHours: plain((c) => c.support.getBusinessHours()),
+  updateBusinessHours: method(
+    shape({
+      enabled: optional(bool),
+      timeZone: optional(nullable(filled(64))),
+      week: optional(list(list(shape({ from: filled(5), to: filled(5) }), HOURS_MAX_RANGES), 7)),
+      holidays: optional(list(filled(10), HOURS_MAX_HOLIDAYS)),
+    }),
+    (input, c) =>
+      c.support.updateBusinessHours({
+        enabled: input.enabled,
+        timeZone: input.timeZone,
+        week: input.week,
+        holidays: input.holidays,
+        agentId: c.agent.id,
+        context: c.context,
+      })
+  ),
+  getSlaSettings: plain((c) => c.support.getSlaSettings()),
+  updateSlaSettings: method(
+    shape({
+      enabled: optional(bool),
+      targets: optional(shape(slaTargets(nullable))),
+      rules: optional(
+        list(
+          shape({
+            name: text(SLA_MAX_NAME),
+            when: shape({ urgency: optional(oneOf("low", "normal", "high", "urgent")), channel: optional(text(200)), tier: optional(text(200)) }),
+            targets: shape(slaTargets((check) => optional(nullable(check)))),
+          }),
+          SLA_MAX_RULES
+        )
+      ),
+      warnAt: optional(nullable(int(50, 95))),
+      escalate: optional(shape({ assignTo: nullable(text(200)), raiseUrgency: bool })),
+    }),
+    (input, c) =>
+      c.support.updateSlaSettings({
+        enabled: input.enabled,
+        targets: input.targets,
+        rules: input.rules?.map((rule) => ({
+          name: rule.name,
+          when: Object.fromEntries(Object.entries(rule.when).filter(([, v]) => v !== undefined)),
+          targets: Object.fromEntries(Object.entries(rule.targets).filter(([, v]) => v !== undefined)),
+        })),
+        warnAt: input.warnAt,
+        escalate: input.escalate,
+        agentId: c.agent.id,
+        context: c.context,
+      })
   ),
   addNote: method(shape({ ticketId: uuid, text: text(20_000), attachmentIds }), async (input, c) => {
     const note = await c.support.addNote({ ticketId: input.ticketId, agentId: c.agent.id, text: input.text, attachmentIds: input.attachmentIds, context: c.context });

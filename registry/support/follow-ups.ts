@@ -148,11 +148,19 @@ export function followUpSequence(ticket: Pick<Ticket, "lastOutboundAt">, row: Fo
  * What a ticket does next, and when: send follow-up `step` of `of` (`solve`: and solve the ticket
  * as it goes), or solve it. Null when nothing will: it isn't waiting on the customer, follow-ups
  * are off for it, they stopped, or every step has gone. `at` is the agent's time when they chose
- * one, else the team's schedule, moved out of the night.
+ * one, else the team's schedule, moved to the next opening of your business hours when they're
+ * set, else out of the night.
  */
 export type FollowUpPlan = { action: "send"; step: number; of: number; at: Date; solve: boolean } | { action: "solve"; step: number; of: number; at: Date };
 
-export function planFollowUp(input: { ticket: Pick<Ticket, "status" | "lastInboundAt" | "lastOutboundAt">; row: FollowUpState | null; settings: FollowUpSettings; timeZone: string }): FollowUpPlan | null {
+export function planFollowUp(input: {
+  ticket: Pick<Ticket, "status" | "lastInboundAt" | "lastOutboundAt">;
+  row: FollowUpState | null;
+  settings: FollowUpSettings;
+  timeZone: string;
+  /** With business hours: the next opening (`BusinessCalendar.nextOpening`), which replaces the night rule. */
+  opening?: ((at: Date) => Date) | null;
+}): FollowUpPlan | null {
   const { ticket, row, settings } = input;
   if (ticket.status !== "waiting" || !ticket.lastOutboundAt || row?.off) return null;
   if (ticket.lastInboundAt && ticket.lastInboundAt.getTime() >= ticket.lastOutboundAt.getTime()) return null;
@@ -162,7 +170,8 @@ export function planFollowUp(input: { ticket: Pick<Ticket, "status" | "lastInbou
   const of = settings.steps.length;
   const after = (days: number) => new Date(sequence.lastAt.getTime() + days * 86_400_000);
   if (sequence.step < of) {
-    const at = sequence.dueAt ?? inDaytime(after(settings.steps[sequence.step]!.days), input.timeZone);
+    const due = after(settings.steps[sequence.step]!.days);
+    const at = sequence.dueAt ?? (input.opening ? input.opening(due) : inDaytime(due, input.timeZone));
     return { action: "send", step: sequence.step + 1, of, at, solve: sequence.step + 1 === of && settings.solveAfterDays === 0 };
   }
   if (sequence.step === of && of > 0 && settings.solveAfterDays) {

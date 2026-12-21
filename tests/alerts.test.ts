@@ -309,6 +309,30 @@ describe("alert emails", () => {
     expect(french[0]!.text).toContain("Votre réponse programmée n'a pas été envoyée. Le client a écrit après que vous l'avez programmée.");
   });
 
+  it("warns the assignee before an SLA target is missed, and says what the escalation did when it is, in their language", async () => {
+    const mail = alerts({ locale: (agent) => (agent.id === "agent_k" ? "fr" : "en"), timeZone: "America/New_York" });
+    const t = await setup({ notify: mail.notify });
+    await t.support.updateSlaSettings({ agentId: "agent_a", enabled: true, targets: { firstReply: 60, nextReply: null, resolution: null }, warnAt: 80, escalate: { assignTo: "agent_k", raiseUrgency: false } });
+    await t.support.ingest("email", { type: "message", message: inbound({ receivedAt: t.now() }) });
+    t.advance(50 * 60_000);
+    await t.support.runScheduled();
+    // Nobody is assigned yet: the whole team is warned.
+    const warnings = mail.sent.filter((email) => kind(email) === "sla.warning");
+    expect(warnings.map((email) => email.to).sort()).toEqual(["daniel@acme.test", "priya@acme.test"]);
+    expect(warnings.find((email) => email.to === "daniel@acme.test")!.text).toContain("The first reply target is due at Tue, Nov 3, 05:00 EST.");
+    expect(warnings[0]!.subject).toBe(SUBJECT);
+
+    t.advance(15 * 60_000);
+    await t.support.runScheduled();
+    await t.support.runScheduled();
+    // Missed: assigned to Priya, who alone is told, in French.
+    const breaches = mail.sent.filter((email) => kind(email) === "sla.breached");
+    expect(breaches.map((email) => email.to)).toEqual(["priya@acme.test"]);
+    expect(breaches[0]!.text).toContain("Objectif SLA manqué");
+    expect(breaches[0]!.text).toContain("L'objectif de première réponse arrivait à échéance à mar. 3 nov., 05:00 UTC−5.");
+    expect(breaches[0]!.text).toContain("Assigné à Priya.");
+  });
+
   it("follows who gets what: the assignee or else everyone, never a self-assignment, one email per address", async () => {
     const base = await arrival();
     const ticket = base.ticket;

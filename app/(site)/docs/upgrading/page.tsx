@@ -17,6 +17,7 @@ export default function Upgrading() {
         { id: "see-what-changed", title: "See what changed" },
         { id: "keep-diffs-small", title: "Keep diffs small" },
         { id: "schema-changes", title: "Schema changes" },
+        { id: "slas", title: "Taking SLAs and business hours" },
         { id: "roles", title: "Taking roles and the audit log" },
         { id: "follow-ups", title: "Taking follow-ups" },
         { id: "send-later", title: "Taking send later" },
@@ -75,8 +76,41 @@ export default function Upgrading() {
         <code>support_settings</code> and <code>support_follow_ups</code> tables; it ships with the store) and{" "}
         <code>0014_audit.sql</code> for the <Link href="/docs/roles#audit-log">audit log</Link> (the{" "}
         <code>support_audit</code> table, a trigger that refuses updates to it, and an <code>audit</code> column on{" "}
-        <code>support_settings</code>; it ships with the store). Apply the migration before you deploy the updated code.
+        <code>support_settings</code>; it ships with the store) and <code>0015_sla.sql</code> for{" "}
+        <Link href="/docs/service#slas">SLAs and business hours</Link> (the <code>support_sla</code> table, and{" "}
+        <code>hours</code> and <code>sla</code> columns on <code>support_settings</code>; it ships with the store).
+        Apply the migration before you deploy the updated code.
       </p>
+
+      <H2 id="slas">Taking SLAs and business hours</H2>
+      <p>
+        Apply <code>0015_sla.sql</code> and take the new core files <code>hours.ts</code> and <code>sla.ts</code> (the{" "}
+        <code>support</code> item), with the updated <code>service.ts</code>, store, handler and alerts, and{" "}
+        <code>sla.tsx</code> with the updated screens. Both start off, so nothing changes until an admin switches them
+        on. Check these:
+      </p>
+      <ul>
+        <li>
+          <strong>Your own <code>SupportStore</code>.</strong> Add the methods under &quot;SLAs&quot; in{" "}
+          <code>store.ts</code>: <code>getBusinessHours</code>, <code>saveBusinessHours</code>,{" "}
+          <code>getSlaSettings</code>, <code>saveSlaSettings</code>, <code>getSlaStates</code>,{" "}
+          <code>saveSlaState</code> (a conditional write on <code>version</code>, so a warning is sent once),{" "}
+          <code>listSlaCandidates</code>, <code>recheckSla</code> and <code>slaCounts</code>.
+        </li>
+        <li>
+          <strong>Your directory, for rules by tier.</strong> Return <code>tier</code> on each customer from{" "}
+          <code>getCustomers</code>, such as <code>&quot;enterprise&quot;</code>. It&apos;s only read when a rule uses it.
+        </li>
+        <li>
+          <strong>Your screens.</strong> Add a page with <code>SupportSlaSettings</code> (the starter&apos;s is{" "}
+          <code>/inbox/sla</code>). Your client needs <code>getBusinessHours</code>, <code>updateBusinessHours</code>,{" "}
+          <code>getSlaSettings</code> and <code>updateSlaSettings</code>; <code>createSupportClient</code> has them.
+        </li>
+        <li>
+          <strong>Your notifier, if you don&apos;t use <code>emailAlerts</code>.</strong> Handle{" "}
+          <code>sla.warning</code> and <code>sla.breached</code>, or ignore them.
+        </li>
+      </ul>
 
       <H2 id="roles">Taking roles and the audit log</H2>
       <p>

@@ -10,7 +10,7 @@
 /**
  * Who acted. "agent": from the inbox, or your API layer. "email": an agent, by email to an alert's
  * address. "system": the scheduler on an agent's behalf (a scheduled reply at its time), or the
- * inbox itself. "autopilot": a reply or message sent with nobody reading it first. "follow-ups":
+ * inbox itself (an SLA escalation). "autopilot": a reply or message sent with nobody reading it first. "follow-ups":
  * a follow-up sent, or a ticket the follow-ups solved.
  */
 export type AuditActor = "agent" | "email" | "system" | "autopilot" | "follow-ups";
@@ -36,6 +36,7 @@ export const AUDIT_ACTIONS = [
   "reply.sent_now",
   "reply.held",
   "follow_up.sent",
+  "sla.escalated",
   "suggestion.discarded",
   "questions.answered",
   "insight.changed",
@@ -63,6 +64,8 @@ export const AUDIT_ACTIONS = [
   "settings.outreach_kind",
   "settings.follow_ups",
   "settings.audit",
+  "settings.business_hours",
+  "settings.sla",
   "access.refused",
   "access.denied",
   "audit.exported",

@@ -14,8 +14,10 @@ import type {
   TicketStatus,
 } from "./types";
 import type { ChannelState } from "./channel";
-import type { PeriodBreakdown, PeriodTotals, StatsRange } from "./insights";
+import type { PeriodBreakdown, PeriodTotals, SlaCounts, StatsRange } from "./insights";
 import type { FollowUpSettings } from "./follow-ups";
+import type { BusinessHours } from "./hours";
+import type { SlaSettings, SlaState } from "./sla";
 import type { AuditActor, AuditEntry, AuditSettings, NewAuditEntry } from "./audit";
 
 /**
@@ -80,6 +82,8 @@ export interface SupportStore {
   periodTotals(range: StatsRange): Promise<PeriodTotals>;
   /** What the period breaks down into: per day and channel, per agent, the top customers, and the tickets behind the numbers. */
   periodBreakdown(range: StatsRange & { previousFrom: Date }): Promise<PeriodBreakdown>;
+  /** SLA outcomes of the tickets opened in a range (`0015_sla.sql`). */
+  slaCounts(range: { from: Date; to: Date }): Promise<SlaCounts>;
 
   getChannelState(channelId: string): Promise<ChannelState | null>;
   setChannelState(channelId: string, state: ChannelState, error?: string | null): Promise<void>;
@@ -186,6 +190,28 @@ export interface SupportStore {
   /** The saved audit settings, or null when nobody has saved any. */
   getAuditSettings(): Promise<AuditSettings | null>;
   saveAuditSettings(settings: AuditSettings, by: string, at: Date): Promise<void>;
+
+  /* Business hours and SLAs (`0015_sla.sql`): the team's settings, and one row per ticket. */
+
+  /** The saved business hours, or null when nobody has saved any. */
+  getBusinessHours(): Promise<BusinessHours | null>;
+  saveBusinessHours(hours: BusinessHours, by: string, at: Date): Promise<void>;
+  /** The saved SLA settings, or null when nobody has saved any. */
+  getSlaSettings(): Promise<SlaSettings | null>;
+  saveSlaSettings(settings: SlaSettings, by: string, at: Date): Promise<void>;
+  getSlaStates(ticketIds: string[]): Promise<SlaState[]>;
+  /**
+   * Saves a ticket's SLA: inserts it when `expectVersion` is 0, else updates the row still at
+   * `expectVersion`. False when another caller saved first: its change stands, and this one is dropped.
+   */
+  saveSlaState(state: SlaState, expectVersion: number): Promise<boolean>;
+  /**
+   * Tickets whose SLA needs looking at, `checkAt` soonest first: open or waiting with no row yet,
+   * a row whose `checkAt` has passed, or one whose status or latest message changed since.
+   */
+  listSlaCandidates(query: { now: Date; limit: number }): Promise<{ ticket: Ticket; sla: SlaState | null }[]>;
+  /** Makes every open or waiting ticket's row due now, so new settings reach them. */
+  recheckSla(now: Date): Promise<void>;
 }
 
 export type AuditQuery = {

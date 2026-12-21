@@ -59,6 +59,17 @@ export type AlertMessages = {
   scheduledFor: string;
   scheduledHint: string;
 
+  /* An SLA target is close, or was missed. {target}: which (`slaTargets`). {time}: when it's due, or was. */
+  slaWarning: string;
+  slaWarningDue: string;
+  slaBreached: string;
+  slaBreachedDue: string;
+  slaTargets: Record<"firstReply" | "nextReply" | "resolution", string>;
+  /** What the escalation did. {name}: who the ticket was assigned to. {urgency}: what it was raised to. */
+  slaAssigned: string;
+  slaRaised: string;
+  urgencies: Record<"low" | "normal" | "high" | "urgent", string>;
+
   /* An email to the alert's address, or a scheduled reply, didn't reach the customer. */
   notSent: { reply: string; answer: string; scheduled: string };
   /** When it may not have been the agent: another sender, or one that couldn't be verified. */
@@ -137,6 +148,14 @@ const en: AlertMessages = {
   scheduledFor: "Your reply goes out on {time}.",
   scheduledHint: "It isn't sent if the customer writes again or someone else replies first. Change or cancel it from the ticket.",
 
+  slaWarning: "SLA target due soon",
+  slaWarningDue: "The {target} target is due at {time}.",
+  slaBreached: "SLA target missed",
+  slaBreachedDue: "The {target} target was due at {time}.",
+  slaTargets: { firstReply: "first reply", nextReply: "next reply", resolution: "resolution" },
+  slaAssigned: "Assigned to {name}.",
+  slaRaised: "Urgency raised to {urgency}.",
+  urgencies: { low: "low", normal: "normal", high: "high", urgent: "urgent" },
   notSent: { reply: "Your reply wasn't sent.", answer: "Your answers weren't used.", scheduled: "Your scheduled reply wasn't sent." },
   notSentUnsure: { reply: "A reply to this alert wasn't sent.", answer: "Answers to this alert weren't used." },
   reasons: {
@@ -219,6 +238,14 @@ export const alertMessages = {
     scheduledFor: "Votre réponse partira le {time}.",
     scheduledHint: "Elle ne sera pas envoyée si le client écrit à nouveau ou si quelqu'un d'autre répond avant. Modifiez-la ou annulez-la depuis le ticket.",
 
+    slaWarning: "Objectif SLA bientôt atteint",
+    slaWarningDue: "L'objectif de {target} arrive à échéance à {time}.",
+    slaBreached: "Objectif SLA manqué",
+    slaBreachedDue: "L'objectif de {target} arrivait à échéance à {time}.",
+    slaTargets: { firstReply: "première réponse", nextReply: "réponse suivante", resolution: "résolution" },
+    slaAssigned: "Assigné à {name}.",
+    slaRaised: "Urgence relevée à {urgency}.",
+    urgencies: { low: "faible", normal: "normale", high: "élevée", urgent: "urgente" },
     notSent: { reply: "Votre réponse n'a pas été envoyée.", answer: "Vos réponses n'ont pas été utilisées.", scheduled: "Votre réponse programmée n'a pas été envoyée." },
     notSentUnsure: { reply: "Une réponse à cette alerte n'a pas été envoyée.", answer: "Des réponses à cette alerte n'ont pas été utilisées." },
     reasons: {
@@ -299,6 +326,14 @@ export const alertMessages = {
     scheduledFor: "سيُرسَل ردك في {time}.",
     scheduledHint: "لن يُرسَل إذا كتب العميل مجددًا أو ردّ أحد آخر قبله. يمكنك تعديله أو إلغاؤه من التذكرة.",
 
+    slaWarning: "موعد هدف مستوى الخدمة يقترب",
+    slaWarningDue: "يحين موعد هدف {target} في {time}.",
+    slaBreached: "فات موعد هدف مستوى الخدمة",
+    slaBreachedDue: "كان موعد هدف {target} في {time}.",
+    slaTargets: { firstReply: "الرد الأول", nextReply: "الرد التالي", resolution: "الحل" },
+    slaAssigned: "أُسندت إلى {name}.",
+    slaRaised: "رُفعت الأولوية إلى {urgency}.",
+    urgencies: { low: "منخفضة", normal: "عادية", high: "عالية", urgent: "عاجلة" },
     notSent: { reply: "لم يُرسَل ردك.", answer: "لم تُستخدم إجاباتك.", scheduled: "لم يُرسَل ردك المجدول." },
     notSentUnsure: { reply: "لم يُرسَل رد على هذا التنبيه.", answer: "لم تُستخدم إجابات على هذا التنبيه." },
     reasons: {

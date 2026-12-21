@@ -70,6 +70,7 @@ import {
   type SuppressReason,
 } from "./proactive";
 import { SupportError, type SupportAiContext, type SupportAiPlugin } from "./service";
+import { raisedUrgency } from "./sla";
 import { changes, type RequestContext } from "./audit";
 import type {
   ArrivalAlert,
@@ -968,6 +969,8 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
           },
           ctx.now()
         );
+        // Its urgency may give it other SLA targets.
+        if (!queued.urgencySetBy) await ctx.refreshSla(ticketId);
         await noteFollowUp(ticket, messages, messageId, understood);
       }
 
@@ -2949,6 +2952,7 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
       if (ticket && (ticket.status === "waiting" || ticket.status === "solved")) {
         await ctx.store.updateTicket(ticket.id, { status: "open", waitingSince: ticket.waitingSince ?? at, solvedAt: null });
         await ctx.store.insertEvent({ ticketId: ticket.id, type: "status_changed", actorId: input.actorId, data: { from: ticket.status, to: "open" } });
+        await ctx.refreshSla(ticket.id);
       }
     },
 
@@ -3165,6 +3169,7 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
       if (ticket.status === "waiting" || ticket.status === "solved") {
         await ctx.store.updateTicket(ticket.id, { status: "open", waitingSince: ticket.waitingSince ?? at, solvedAt: null });
         await ctx.store.insertEvent({ ticketId: ticket.id, type: "status_changed", actorId: input.actorId, data: { from: ticket.status, to: "open" } });
+        await ctx.refreshSla(ticket.id);
       }
     },
 
@@ -3347,6 +3352,7 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
         await store.saveInsight(ticket.id, patch, ctx.now());
         await ctx.store.insertEvent({ ticketId: ticket.id, type: "insight_changed", actorId: input.actorId, data });
         await ctx.audit({ agentId: input.actorId, action: "insight.changed", targetType: "ticket", targetId: ticket.id, ticketId: ticket.id, data, context: input.context });
+        if (data.urgency) await ctx.refreshSla(ticket.id);
       }
       const saved = await store.getInsight(ticket.id);
       return saved ? toInsight(saved) : null;
@@ -3506,6 +3512,17 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
         }
       }
       await running;
+    },
+
+    /** An SLA escalation: one step up, kept like an agent's correction so triage doesn't lower it again. */
+    async raiseUrgency(ticketId: string) {
+      const current = await store.getInsight(ticketId);
+      const from = current?.urgency ?? null;
+      const to = raisedUrgency(from);
+      if (!to) return null;
+      await store.saveInsight(ticketId, { urgency: to, urgencyReason: null, urgencySetBy: "sla" }, ctx.now());
+      await ctx.store.insertEvent({ ticketId, type: "insight_changed", actorId: null, data: { urgency: { from, to }, by: "sla" } });
+      return { from, to };
     },
 
     async listDetails(ticketIds: string[]) {

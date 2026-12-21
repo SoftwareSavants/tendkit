@@ -83,7 +83,27 @@ export type SupportStats = {
   customers: { customer: CustomerSummary; tickets: number; before: number }[];
   reopened: (TicketRef & { at: Date })[];
   late: (TicketRef & { waitedMs: number; answered: boolean })[];
+  /** SLA targets of the tickets opened in the period, met and missed. Null when SLAs are off. */
+  sla: SlaTotals | null;
 };
+
+/**
+ * How the period's tickets did against their SLA targets (`sla.ts`). Each first reply and each
+ * resolution counts once, when it was met or missed; each next reply too. A target that is still
+ * running and not yet missed doesn't count. `previous` is the period before.
+ */
+export type SlaTotals = {
+  current: SlaCounts;
+  previous: SlaCounts;
+};
+
+export type SlaCounts = Record<"firstReply" | "nextReply" | "resolution", { met: number; breached: number }>;
+
+/** The share of targets met, or null when none finished. */
+export function slaRate(counts: SlaCounts) {
+  const all = Object.values(counts).reduce((sum, c) => ({ met: sum.met + c.met, breached: sum.breached + c.breached }), { met: 0, breached: 0 });
+  return all.met + all.breached ? all.met / (all.met + all.breached) : null;
+}
 
 /** A burst of different customers raising one topic: a likely incident. */
 export type Spike = {

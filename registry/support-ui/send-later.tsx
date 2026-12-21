@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useSupport } from "./provider";
-import type { Agent, ScheduledReply, TicketDetail } from "./client";
+import type { Agent, DateLike, ScheduledReply, TicketDetail } from "./client";
 import { formatSendAt, formatTimestamp, localTimeZone } from "./format";
 import { AgentAvatar, AttachmentChip, MessageText } from "./parts";
 
@@ -35,12 +35,22 @@ const fromInputs = (date: string, time: string) => (date && time ? new Date(`${d
  * The reply box's "Send later": two times agents pick most, or a date and time of their own, in
  * their browser's time zone. `onSchedule` sends the reply box's contents with that time.
  */
-export function SendLaterMenu({ disabled, onSchedule }: { disabled: boolean; onSchedule: (sendAt: Date) => void }) {
+export function SendLaterMenu({
+  disabled,
+  onSchedule,
+  nextOpeningAt,
+}: {
+  disabled: boolean;
+  onSchedule: (sendAt: Date) => void;
+  /** When the team's business hours open next, if they're closed now: offered first. */
+  nextOpeningAt?: DateLike | null;
+}) {
   const { t, locale } = useSupport();
   // Controlled, so a choice closes the menu with Radix and Base UI alike.
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
-  const choices = presets();
+  const opening = nextOpeningAt && new Date(nextOpeningAt).getTime() > Date.now() ? new Date(nextOpeningAt) : null;
+  const choices: { key: "nextOpening" | "tomorrow" | "monday"; sendAt: Date }[] = [...(opening ? [{ key: "nextOpening" as const, sendAt: opening }] : []), ...presets()];
 
   return (
     <>
