@@ -194,7 +194,7 @@ export function CustomerShell({ children, title }: { children: React.ReactNode; 
             ],
           },
         ]}
-        user={{ name: "Emma Clarke", email: "emma@northwind.coffee" }}
+        user={{ name: "Emma Clarke", email: "emma@northwind.test" }}
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <Header trail={title ? ["Support", title] : ["Support"]} />

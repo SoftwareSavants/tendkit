@@ -31,7 +31,7 @@ Tendkit is an open-source (MIT) customer support kit distributed as a **shadcn r
 | `tests/` | Vitest. The service, AI, memory, actions, autopilot, insights, proactive, email reply, scheduled reply, follow-ups, handler, alerts and roles/audit suites run on PGlite and again on SQLite/D1 (`TENDKIT_STORE=d1`); `ai-helpers.ts` has the scripted model they share. AI tests use the AI SDK's mock model (`ai/test`). Adapters are tested against recorded payloads. |
 | `app/(site)/`, `site/` | The website (Next.js static export). `site/docs/nav.ts` drives the docs sidebar, prev/next and ⌘K search; adapter docs pages are generated from `site/docs/channels-data.tsx`. |
 | `site/demo-client.ts` | The demo's in-browser backend (agent and portal clients sharing one state). `app/demo-frame/` is the app inside the demo's iframe. |
-| `site/wall.tsx` | The home page's wall of working cards. |
+| `site/home/` | The home page's pieces: `hero-loop.tsx` (one ticket's life, played in four chapters), `demos.tsx` (the working sections), `live-demo.tsx` (the demo frame with the theme knobs). |
 | `site/theme*.ts(x)` | Theme presets (color, radius, font, mode) applied to `<html>`; `globals.css` derives every token from `--hue`. |
 
 ## Commands

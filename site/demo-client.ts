@@ -232,7 +232,7 @@ const SIGNALS: DemoSignal[] = [
   {
     kind: "payouts_failing",
     account: "acc_rossi",
-    to: "sofia@rossi.studio",
+    to: "sofia@rossi.test",
     title: "Payouts have failed 2 times since Tuesday",
     facts: [
       { label: "Failed payouts", value: "2 since Tuesday" },
@@ -412,7 +412,7 @@ function seed(): State {
   add({
     channel: "email",
     name: "Emma Clarke",
-    identity: "emma@northwind.coffee",
+    identity: "emma@northwind.test",
     account: "acc_northwind",
     subject: "Payout not received",
     status: "open",
@@ -516,7 +516,7 @@ function seed(): State {
   add({
     channel: "email",
     name: "Sara Lind",
-    identity: "sara@nordvik.io",
+    identity: "sara@nordvik.test",
     account: "acc_nordvik",
     subject: "Export to CSV isn't showing all rows",
     status: "waiting",
@@ -530,7 +530,7 @@ function seed(): State {
   add({
     channel: "email",
     name: "Sofia Rossi",
-    identity: "sofia@rossi.studio",
+    identity: "sofia@rossi.test",
     account: "acc_rossi",
     subject: "Two-factor codes not arriving",
     status: "solved",
@@ -545,15 +545,15 @@ function seed(): State {
   add({
     channel: "email",
     name: "Emma Clarke",
-    identity: "emma@northwind.coffee",
+    identity: "emma@northwind.test",
     account: "acc_northwind",
     subject: "Change our billing email",
     status: "solved",
     assigneeId: "agent_priya",
     read: true,
     thread: [
-      { kind: "inbound", ago: 9000, text: "Could invoices go to accounts@northwind.coffee from now on?" },
-      { kind: "outbound", ago: 8950, authorId: "agent_priya", text: "Done. The next invoice goes to accounts@northwind.coffee." },
+      { kind: "inbound", ago: 9000, text: "Could invoices go to accounts@northwind.test from now on?" },
+      { kind: "outbound", ago: 8950, authorId: "agent_priya", text: "Done. The next invoice goes to accounts@northwind.test." },
     ],
   });
   add({
@@ -605,7 +605,7 @@ function seed(): State {
   add({
     channel: "email",
     name: "Giulia Rossi",
-    identity: "giulia@rossi.studio",
+    identity: "giulia@rossi.test",
     account: "acc_rossi",
     subject: "Where do I download last month's invoice?",
     status: "waiting",
@@ -648,7 +648,7 @@ function seed(): State {
   const late: [name: string, identity: string, account: string | null, ago: number, subject: string, text: string][] = [
     ["Tom Becker", "tom@atlasfreight.test", "acc_atlas", 68, "Today's payout hasn't arrived", "Today's payout hasn't arrived. It normally lands before 9. Is something wrong on your side?"],
     ["Lucia Romero", "lucia@clinicasol.test", "acc_sol", 55, "Payout expected this morning is missing", "We were expecting our payout this morning and nothing has come in. Can you check?"],
-    ["Giulia Rossi", "giulia@rossi.studio", "acc_rossi", 41, "Marked as paid, nothing at the bank", "No payout today? The dashboard says paid but our bank shows nothing."],
+    ["Giulia Rossi", "giulia@rossi.test", "acc_rossi", 41, "Marked as paid, nothing at the bank", "No payout today? The dashboard says paid but our bank shows nothing."],
     ["Ingrid Larsen", "ingrid@nordvik.test", "acc_nordvik", 33, "Payout paid but not received", "Our payout is marked as paid but hasn't reached the bank. Two of our stores are asking."],
     ["Mateo Alvarez", "mateo@harborbooks.test", "acc_harbor", 19, "First payout didn't arrive", "Our first payout was due today and it isn't in our account. Did we set something up wrong?"],
     ["Hana Sato", "hana@kumo.test", null, 12, "Is today's payout delayed?", "Hi, today's payout is missing. Is there a delay?"],
@@ -871,7 +871,7 @@ function seed(): State {
         { label: "Document", value: "Business licence" },
         { label: "Expires", value: "In 14 days" },
       ],
-      ...person("sara@nordvik.io"),
+      ...person("sara@nordvik.test"),
       subject: "Your business licence expires in 14 days",
       text: "Hi Sara,\n\nThe business licence on file for Nordvik expires in 14 days. After that date, payouts pause until a current one is uploaded.\n\nYou can upload the renewed licence from Settings, then Verification. We review it within one business day.",
       sources: [
@@ -2085,7 +2085,7 @@ export function createDemoClients(onChange: () => void): { agent: SupportClient;
   };
 
   // The customer portal, as Emma Clarke of Northwind Coffee sees it.
-  const CUSTOMER = { account: "acc_northwind", name: "Emma Clarke", email: "emma@northwind.coffee" };
+  const CUSTOMER = { account: "acc_northwind", name: "Emma Clarke", email: "emma@northwind.test" };
   const visible = (m: TimelineMessage) => m.kind !== "note" && !m.auto;
   const portalTicket = (t: Ticket): PortalTicket => {
     const last = s.messages.get(t.id)!.filter(visible).at(-1)!;

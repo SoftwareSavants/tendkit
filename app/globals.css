@@ -108,13 +108,48 @@
   html.theme-transition body, html.theme-transition body * { transition-duration: 220ms; transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
 }
 
-/* Hero loop: an email becomes a ticket, the reply lands back in the customer's thread. */
-@keyframes hero-in { from { opacity: 0; transform: translateY(10px) scale(0.985); } to { opacity: 1; transform: none; } }
-@keyframes hero-row-in { from { max-height: 0; opacity: 0; } to { max-height: 4.5rem; opacity: 1; } }
-@keyframes hero-row-out { from { max-height: 4.5rem; opacity: 1; } to { max-height: 0; opacity: 0; } }
-.hero-in { animation: hero-in 450ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.hero-row-in { animation: hero-row-in 500ms ease-out both; }
-.hero-row-out { animation: hero-row-out 500ms ease-out both; }
+/* Theme changes made with setThemeWithTransition: the new theme spreads from the click. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+/*
+ * The home page's motion. One curve (expo out) for everything that arrives; nothing animates
+ * layout. With reduced motion, things are simply there.
+ */
+:root { --ease-out: cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes hl-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes hl-caret { 0%, 45% { opacity: 1; } 50%, 100% { opacity: 0; } }
+@keyframes hl-swap { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes hl-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes hl-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes hl-grow-y { from { transform: scaleY(0.04); } to { transform: scaleY(1); } }
+@keyframes hl-rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+@keyframes hl-mark { 0% { background-color: transparent; } 30% { background-color: color-mix(in oklch, var(--primary) 16%, transparent); } 100% { background-color: transparent; } }
+
+.hl-progress-active { transform: scaleX(0); }
+.hl[data-playing] .hl-progress-active { animation: hl-progress var(--hl-length) linear forwards; }
+.hl:not([data-playing]) .hl-progress-active { transform: scaleX(1); }
+.hl-caret { animation: hl-caret 1s steps(1) infinite; }
+.hl-swap { animation: hl-swap 320ms var(--ease-out) both; }
+.hl-fade-in { animation: hl-fade 500ms ease-out both; }
+.hl-mark { border-radius: 3px; margin-inline: -3px; padding-inline: 3px; animation: hl-mark 1.6s ease-out; }
+
+/* The hero's first paint: the stage settles in under the headline. Text is never hidden. */
+.hl-enter { animation: hl-rise 900ms var(--ease-out) 120ms both; }
+
+/* Scroll-driven reveals where the browser has them; elsewhere everything is simply shown. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .reveal { animation: hl-rise linear both; animation-timeline: view(); animation-range: entry 5% cover 28%; }
+    .hl-reveal { animation: hl-rise linear both; animation-timeline: view(); animation-range: entry calc(10% + var(--i, 0) * 8%) cover calc(30% + var(--i, 0) * 6%); }
+    .hl-grow-y { transform-origin: bottom; animation: hl-grow-y linear both; animation-timeline: view(); animation-range: entry calc(20% + var(--i, 0) * 3%) cover calc(35% + var(--i, 0) * 2%); }
+    .hl-grow { animation: hl-grow linear both; animation-timeline: view(); animation-range: entry 20% cover 40%; }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hl-enter, .hl-swap, .hl-fade-in, .hl-mark, .hl-caret { animation: none; }
+  .hl *, .hl-stage * { transition-duration: 0ms !important; }
+}
 
 /* Highlighted code (shiki, light and dark from one render). */
 .shiki { background: transparent !important; }

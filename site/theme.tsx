@@ -27,9 +27,9 @@ function read(): Theme {
   return current;
 }
 
-function apply(theme: Theme) {
+function apply(theme: Theme, instant = false) {
   const root = document.documentElement;
-  root.classList.add("theme-transition");
+  if (!instant) root.classList.add("theme-transition");
   root.dataset.color = theme.color;
   root.dataset.radius = theme.radius;
   root.dataset.font = theme.font;
@@ -55,6 +55,34 @@ export function setTheme(patch: Partial<Theme>) {
   }
   apply(current);
   listeners.forEach((l) => l());
+}
+
+/**
+ * Like setTheme, but the new theme spreads from where the visitor clicked, through the View
+ * Transitions API. Without it, or with reduced motion, it's the usual cross-fade.
+ */
+export function setThemeWithTransition(patch: Partial<Theme>, event?: { clientX: number; clientY: number }) {
+  const doc = document as Document & { startViewTransition?: (update: () => void) => { ready: Promise<void> } };
+  if (!doc.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return setTheme(patch);
+  const x = event && event.clientX ? event.clientX : innerWidth / 2;
+  const y = event && event.clientY ? event.clientY : innerHeight / 2;
+  const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  const transition = doc.startViewTransition(() => {
+    current = { ...read(), ...patch };
+    try {
+      localStorage.setItem(KEY, JSON.stringify(current));
+    } catch {
+      // Private mode: the theme still applies for this visit.
+    }
+    apply(current, true);
+    listeners.forEach((l) => l());
+  });
+  void transition.ready.then(() => {
+    document.documentElement.animate(
+      { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+      { duration: 560, easing: "cubic-bezier(0.22, 1, 0.36, 1)", pseudoElement: "::view-transition-new(root)" }
+    );
+  });
 }
 
 export function useTheme(): Theme {
@@ -115,9 +143,9 @@ export function ModeToggle() {
   return (
     <button
       type="button"
-      onClick={() => {
+      onClick={(e) => {
         const dark = document.documentElement.classList.contains("dark");
-        setTheme({ mode: dark ? "light" : "dark" });
+        setThemeWithTransition({ mode: dark ? "light" : "dark" }, e);
       }}
       aria-label="Toggle dark mode"
       data-mode={mode}
@@ -141,7 +169,7 @@ export function ModeSwitch() {
           <button
             key={m}
             type="button"
-            onClick={() => setTheme({ mode: m })}
+            onClick={(e) => setThemeWithTransition({ mode: m }, e)}
             aria-pressed={mode === m}
             aria-label={`${m[0]!.toUpperCase()}${m.slice(1)} mode`}
             className={cn(
