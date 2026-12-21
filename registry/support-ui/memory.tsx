@@ -118,7 +118,7 @@ export function ApprovedAnswerDialog({
               if (title.trim() && text.trim()) save.mutate();
             }}
           >
-            {generalise.isError && <p className="text-sm text-amber-700 dark:text-amber-300">{t("ai.answers.notGeneralised")}</p>}
+            {generalise.isError && <p className="text-sm font-medium text-foreground">{t("ai.answers.notGeneralised")}</p>}
             <div className="grid gap-1.5">
               <label htmlFor="support-answer-title" className="text-sm font-medium">
                 {t("ai.answers.title")}

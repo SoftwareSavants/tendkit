@@ -234,7 +234,7 @@ function ProposedActionCard({
   if (state === "done" || state === "declined") {
     return (
       <li className="flex items-start gap-2 rounded-lg border bg-background px-3 py-2 text-sm">
-        {state === "done" ? <Check className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden /> : <Zap className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />}
+        {state === "done" ? <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden /> : <Zap className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />}
         <p className={cn("min-w-0", state === "declined" && "text-muted-foreground")}>
           <span className="font-medium">{action.title}</span>
           <span dir="auto" className="text-muted-foreground">
@@ -344,7 +344,7 @@ export function RunActionDialog({ detail, action, onClose }: { detail: TicketDet
         {done ? (
           <div className="space-y-3">
             <p className="flex items-start gap-2 text-sm">
-              <Check className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+              <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
               <span dir="auto">{result.summary || t("ai.actions.done")}</span>
             </p>
             {result.data && <ResultData data={result.data} />}

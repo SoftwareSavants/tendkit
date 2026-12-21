@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, Loader2, Sparkles, Undo2 } from "lucide-react";
+import { ArrowUp, Hash, Loader2, Sparkles, Undo2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,20 +17,35 @@ import type { RefineInstruction, Suggestion, SuggestionSource, TicketDetail, Urg
 
 const URGENCIES: Urgency[] = ["urgent", "high", "normal", "low"];
 
-const urgencyStyles: Record<Urgency, string> = {
-  urgent: "bg-red-50 text-red-700 ring-red-600/20 dark:bg-red-500/10 dark:text-red-300",
-  high: "bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300",
-  normal: "",
-  low: "",
-};
+/** Signal bars for how urgent a ticket is, drawn in the current text color; "urgent" is a filled square with "!". */
+export function UrgencyIcon({ urgency, className }: { urgency: Urgency; className?: string }) {
+  if (urgency === "urgent") {
+    return (
+      <svg viewBox="0 0 14 14" aria-hidden className={cn("size-3.5 shrink-0 text-destructive", className)}>
+        <rect x="1" y="1" width="12" height="12" rx="3" fill="currentColor" />
+        <path d="M7 4v3.5" className="stroke-background" strokeWidth="1.75" strokeLinecap="round" />
+        <circle cx="7" cy="10" r="1" className="fill-background" />
+      </svg>
+    );
+  }
+  const bars = urgency === "high" ? 3 : urgency === "normal" ? 2 : 1;
+  return (
+    <svg viewBox="0 0 14 14" aria-hidden className={cn("size-3.5 shrink-0 text-foreground", className)}>
+      {[0, 1, 2].map((i) => (
+        <rect key={i} x={1.5 + i * 4} y={9 - i * 3} width="3" height={4 + i * 3} rx="1" fill="currentColor" opacity={i < bars ? 1 : 0.25} />
+      ))}
+    </svg>
+  );
+}
 
-/** "Urgent" or "High" on an inbox row. Ordinary tickets carry no mark. */
+/** "Urgent" or "High" on an inbox row, as signal bars. Ordinary tickets carry no mark. */
 export function UrgencyMark({ urgency }: { urgency: Urgency | null | undefined }) {
   const { t } = useSupport();
   if (urgency !== "urgent" && urgency !== "high") return null;
+  const label = t(`ai.urgency.${urgency}`);
   return (
-    <span className={cn("inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset", urgencyStyles[urgency])}>
-      {t(`ai.urgency.${urgency}`)}
+    <span className="inline-flex shrink-0" role="img" aria-label={label} title={label}>
+      <UrgencyIcon urgency={urgency} />
     </span>
   );
 }
@@ -80,7 +95,8 @@ export function TicketInsightBar({ detail }: { detail: TicketDetail }) {
   const topic = insight.topic ?? "other";
   const topicLabel = (value: string) => (value === "other" ? t("ai.otherTopic") : value);
   const topics = [...new Set([...(settings.data?.topics ?? []), topic, "other"])];
-  const chip = "inline-flex items-center gap-1 rounded-md border bg-background px-2 py-1 text-xs transition-colors hover:bg-muted/60 disabled:opacity-60";
+  const chip =
+    "inline-flex h-7 items-center gap-1.5 rounded-md border bg-background px-2 text-xs transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-60 data-[popup-open]:bg-muted data-[state=open]:bg-muted";
 
   return (
     <div className="mt-2 space-y-2">
@@ -91,12 +107,9 @@ export function TicketInsightBar({ detail }: { detail: TicketDetail }) {
       )}
       <div className="flex flex-wrap items-center gap-2">
         <DropdownMenu open={open === "urgency"} onOpenChange={(next) => setOpen(next ? "urgency" : null)}>
-          <DropdownMenuTrigger
-            className={cn(chip, (urgency === "urgent" || urgency === "high") && cn("border-transparent ring-1 ring-inset", urgencyStyles[urgency]))}
-            disabled={change.isPending || !correct}
-            title={insight.urgencyReason ?? undefined}
-          >
-            <span className="opacity-70">{t("ai.urgencyLabel")}</span>
+          <DropdownMenuTrigger className={chip} disabled={change.isPending || !correct} title={insight.urgencyReason ?? undefined}>
+            <UrgencyIcon urgency={urgency} />
+            <span className="sr-only">{t("ai.urgencyLabel")}</span>
             <span className="font-medium">{t(`ai.urgency.${urgency}`)}</span>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-auto min-w-36">
@@ -109,6 +122,7 @@ export function TicketInsightBar({ detail }: { detail: TicketDetail }) {
             >
               {URGENCIES.map((value) => (
                 <DropdownMenuRadioItem key={value} value={value}>
+                  <UrgencyIcon urgency={value} />
                   {t(`ai.urgency.${value}`)}
                 </DropdownMenuRadioItem>
               ))}
@@ -118,7 +132,8 @@ export function TicketInsightBar({ detail }: { detail: TicketDetail }) {
 
         <DropdownMenu open={open === "topic"} onOpenChange={(next) => setOpen(next ? "topic" : null)}>
           <DropdownMenuTrigger className={chip} disabled={change.isPending || !correct}>
-            <span className="text-muted-foreground">{t("ai.topicLabel")}</span>
+            <span className="sr-only">{t("ai.topicLabel")}</span>
+            <Hash className="size-3.5 text-muted-foreground" aria-hidden />
             <span className="font-medium">{topicLabel(topic)}</span>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="max-h-80 w-auto min-w-36 overflow-y-auto">

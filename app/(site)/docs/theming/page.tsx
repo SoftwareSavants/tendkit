@@ -24,8 +24,9 @@ export default function Theming() {
       <p>
         The screens use the standard shadcn/ui tokens and nothing else: <code>background</code>, <code>card</code>,{" "}
         <code>muted</code>, <code>accent</code>, <code>primary</code>, <code>border</code>, <code>ring</code>,{" "}
-        <code>destructive</code> and <code>--radius</code>. Change your theme and the inbox follows. Internal notes use an
-        amber tint so they&apos;re never mistaken for replies.
+        <code>destructive</code> and <code>--radius</code>, with no colors of their own. Change your theme and the inbox
+        follows, in light and dark. Internal notes sit on a <code>muted</code> background with a dashed reply box and a
+        lock, so they&apos;re never mistaken for replies.
       </p>
       <Code
         title="app/globals.css"

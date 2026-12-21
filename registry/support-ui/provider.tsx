@@ -33,7 +33,7 @@ type SupportContextValue = {
   aiSettingsHref?: string;
   /** Your product's view of the customer next to a ticket: their account, orders, payments… */
   customerPanel?: (detail: TicketDetail) => ReactNode;
-  /** Minutes a customer may wait before "Waiting" turns red. Amber from three quarters of it. */
+  /** Minutes a customer may wait before "Waiting" shows as late (destructive). It is emphasised from three quarters of it. */
   responseTargetMinutes: number;
   /**
    * What the signed-in agent's role allows (`agent/session`'s `permissions`). The screens hide

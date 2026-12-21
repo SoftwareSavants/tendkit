@@ -135,7 +135,7 @@ export function SupportAuditLog() {
       {exported.data?.truncated && <p className="text-sm text-muted-foreground">{t("audit.exportTruncated", { rows: exported.data.rows })}</p>}
 
       {entries.error ? (
-        <div className="rounded-xl border bg-card px-4 py-12 text-center">
+        <div className="rounded-lg border bg-card px-4 py-12 text-center">
           <p className="text-sm text-destructive">{message(entries.error, t("errors.load"))}</p>
           <Button variant="outline" size="sm" className="mt-3" onClick={() => entries.refetch()}>
             {t("actions.retry")}
@@ -144,7 +144,7 @@ export function SupportAuditLog() {
       ) : !entries.data ? (
         <Skeleton className="h-96" />
       ) : items.length ? (
-        <div className="overflow-x-auto rounded-xl border bg-card">
+        <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full text-sm">
             <thead className="border-b text-start text-xs text-muted-foreground">
               <tr>
@@ -182,7 +182,7 @@ export function SupportAuditLog() {
           </table>
         </div>
       ) : (
-        <p className="rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">{t("audit.empty")}</p>
+        <p className="rounded-lg border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">{t("audit.empty")}</p>
       )}
 
       {(pages.length > 1 || entries.data?.next) && (

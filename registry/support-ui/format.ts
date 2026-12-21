@@ -71,7 +71,7 @@ export function localTimeZone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
-/** How urgent a wait is against the response target: amber from 75%, red past it. */
+/** How urgent a wait is against the response target: "soon" from 75%, "late" past it. */
 export function waitLevel(since: DateLike, targetMinutes: number, now = Date.now()): "normal" | "soon" | "late" {
   const ratio = (now - toDate(since).getTime()) / (targetMinutes * MINUTE);
   return ratio >= 1 ? "late" : ratio >= 0.75 ? "soon" : "normal";

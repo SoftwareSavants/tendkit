@@ -3,10 +3,11 @@
 import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDownRight, ArrowUpRight, Loader2, TriangleAlert } from "lucide-react";
+import { AlertCircle, ArrowDownRight, ArrowUpRight, Loader2, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ScreenState } from "./parts";
 import { useSupport, toDate } from "./provider";
 import type { AiInsights, DateLike, DaySeries, Distribution, DraftShare, Spike, SupportStats, Urgency } from "./client";
 import { formatSpan, formatWhen } from "./format";
@@ -91,16 +92,22 @@ export function SupportInsights() {
       <SpikeAlerts />
 
       {stats.error ? (
-        <div className="rounded-xl border bg-card px-4 py-12 text-center">
-          <p className="text-sm text-destructive">{t("errors.load")}</p>
-          <Button variant="outline" size="sm" className="mt-3" onClick={() => stats.refetch()}>
-            {t("actions.retry")}
-          </Button>
+        <div className="rounded-lg border bg-card">
+          <ScreenState
+            icon={AlertCircle}
+            tone="error"
+            title={t("errors.load")}
+            action={
+              <Button variant="outline" size="sm" onClick={() => stats.refetch()}>
+                {t("actions.retry")}
+              </Button>
+            }
+          />
         </div>
       ) : !data ? (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {Array.from({ length: 8 }, (_, i) => (
-            <Skeleton key={i} className="h-28 rounded-xl" />
+            <Skeleton key={i} className="h-28 rounded-lg" />
           ))}
         </div>
       ) : (
@@ -144,7 +151,7 @@ function Section({ title, help, children }: { title: string; help?: string; chil
   );
 }
 
-const Empty = ({ children }: { children: ReactNode }) => <p className="rounded-xl border bg-card px-4 py-8 text-center text-sm text-muted-foreground">{children}</p>;
+const Empty = ({ children }: { children: ReactNode }) => <p className="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground">{children}</p>;
 
 /**
  * How a number moved against the period before. `better` says which direction is good news:
@@ -169,7 +176,7 @@ function Delta({ now, before, days, better, format }: { now: number | null; befo
       title={was}
       className={cn(
         "inline-flex items-center gap-0.5 text-xs font-medium tabular-nums",
-        good === null ? "text-muted-foreground" : good ? "text-emerald-700 dark:text-emerald-400" : "text-red-600 dark:text-red-400"
+        good === null ? "text-muted-foreground" : good ? "text-primary" : "text-destructive"
       )}
     >
       <Arrow className="size-3.5" aria-hidden />
@@ -181,7 +188,7 @@ function Delta({ now, before, days, better, format }: { now: number | null; befo
 
 function Tile({ label, value, delta, children }: { label: string; value: ReactNode; delta?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="min-w-0 space-y-1 rounded-xl border bg-card p-3 sm:p-4">
+    <div className="min-w-0 space-y-1 rounded-lg border bg-card p-3 sm:p-4">
       <p className="text-sm text-muted-foreground">{label}</p>
       <p className="flex flex-wrap items-baseline gap-x-2 text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">
         {value}
@@ -198,7 +205,7 @@ function TicketLinks({ title, tickets }: { title: string; tickets: { id: string;
   return (
     <div className="space-y-1.5">
       <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
-      <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+      <ul className="divide-y overflow-hidden rounded-lg border bg-card">
         {tickets.map((ticket) => (
           <li key={ticket.id}>
             <Link href={ticketHref(ticket.id)} className="flex items-baseline gap-3 px-4 py-2 text-sm transition-colors hover:bg-muted/50">
@@ -324,7 +331,7 @@ function Chart({ kind, series, labels, title }: { kind: "bars" | "line"; series:
     setActive(Math.min(count - 1, Math.max(0, index)));
   };
   return (
-    <figure className="space-y-2 rounded-xl border bg-card p-4">
+    <figure className="space-y-2 rounded-lg border bg-card p-4">
       <figcaption className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs">
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {series.map((s) => (
@@ -512,7 +519,7 @@ function Team({ data, days }: { data: SupportStats; days: Days }) {
   const cell = "px-4 py-2.5 text-end tabular-nums";
   return (
     <Section title={t("insights.team.heading")}>
-      <div className="overflow-hidden rounded-xl border bg-card">
+      <div className="overflow-hidden rounded-lg border bg-card">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-muted/40 text-xs font-medium text-muted-foreground">
@@ -559,7 +566,7 @@ function Customers({ data, days, from }: { data: SupportStats; days: Days; from:
   return (
     <Section title={t("insights.customers.heading")}>
       {data.customers.length ? (
-        <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+        <ul className="divide-y overflow-hidden rounded-lg border bg-card">
           {data.customers.map((row) => (
             <li key={row.customer.id}>
               <Link href={inboxLink(inboxHref, { status: "all", customer: row.customer.id, from })} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm transition-colors hover:bg-muted/50">
@@ -582,8 +589,8 @@ function Customers({ data, days, from }: { data: SupportStats; days: Days; from:
 // ---------------------------------------------------------------------- AI
 
 const URGENCY_STYLES: Record<Urgency, string> = {
-  urgent: "bg-red-600 dark:bg-red-500",
-  high: "bg-amber-500",
+  urgent: "bg-destructive",
+  high: "bg-foreground/70",
   normal: "bg-muted-foreground/50",
   low: "bg-muted-foreground/20",
 };
@@ -630,7 +637,7 @@ function Topics({ data, days, from }: { data: AiInsights; days: Days; from: Date
               ))}
             </p>
           )}
-          <div className="overflow-hidden rounded-xl border bg-card">
+          <div className="overflow-hidden rounded-lg border bg-card">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b bg-muted/40 text-xs text-muted-foreground">
@@ -675,7 +682,7 @@ function Topics({ data, days, from }: { data: AiInsights; days: Days; from: Date
           </div>
           <div className="grid gap-3 lg:grid-cols-2">
             {urgencyTotal > 0 && (
-              <div className="space-y-3 rounded-xl border bg-card p-4">
+              <div className="space-y-3 rounded-lg border bg-card p-4">
                 <p className="text-sm text-muted-foreground">{t("insights.topics.urgency")}</p>
                 <Parts total={urgencyTotal} parts={(["urgent", "high", "normal", "low"] as const).map((u) => ({ label: t(`insights.urgency.${u}`), count: data.urgency.current[u], className: URGENCY_STYLES[u] }))} />
               </div>
@@ -686,7 +693,7 @@ function Topics({ data, days, from }: { data: AiInsights; days: Days; from: Date
                   kind="line"
                   title={t("insights.topics.mood")}
                   labels={bucketLabels(from, data.mood.days.length, locale, t)}
-                  series={[{ label: `${t("insights.topics.mood")} (%)`, values: upset, className: "text-amber-500", swatch: "bg-amber-500" }]}
+                  series={[{ label: `${t("insights.topics.mood")} (%)`, values: upset, className: "text-destructive", swatch: "bg-destructive" }]}
                 />
                 <p className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
                   {t("insights.topics.moodShare", { share: percent(share(data.mood.current)!, locale) })}
@@ -716,15 +723,15 @@ function AiShare({ data, days }: { data: AiInsights; days: Days }) {
       {total === 0 ? (
         <Empty>{t("insights.ai.noDrafts")}</Empty>
       ) : (
-        <div className="space-y-3 rounded-xl border bg-card p-4">
+        <div className="space-y-3 rounded-lg border bg-card p-4">
           <p className="text-sm text-muted-foreground">{t("insights.ai.drafts", { count: number(total, locale) })}</p>
           <Parts
             total={total}
             parts={[
               { label: t("insights.ai.autopilotSent"), count: now.autopilotSent, className: "bg-primary" },
-              { label: t("insights.ai.usedAsIs"), count: now.usedAsIs, className: "bg-emerald-600 dark:bg-emerald-500" },
-              { label: t("insights.ai.lightlyEdited"), count: now.lightlyEdited, className: "bg-emerald-600/45 dark:bg-emerald-500/45" },
-              { label: t("insights.ai.rewritten"), count: now.rewritten, className: "bg-amber-500" },
+              { label: t("insights.ai.usedAsIs"), count: now.usedAsIs, className: "bg-primary" },
+              { label: t("insights.ai.lightlyEdited"), count: now.lightlyEdited, className: "bg-primary/45" },
+              { label: t("insights.ai.rewritten"), count: now.rewritten, className: "bg-muted-foreground" },
               { label: t("insights.ai.discarded"), count: now.discarded, className: "bg-muted-foreground/50" },
             ]}
           />
@@ -793,7 +800,7 @@ function GapList({ data }: { data: AiInsights }) {
     <Section title={t("insights.gaps.heading")} help={t("insights.gaps.help")}>
       {data.gaps.length ? (
         <>
-          <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+          <ul className="divide-y overflow-hidden rounded-lg border bg-card">
             {data.gaps.map((gap) => {
               const row = (
                 <>
@@ -873,10 +880,10 @@ export function SpikeAlerts({ tickets = true }: { tickets?: boolean }) {
     <div className="space-y-3">
       {dialog}
       {spikes.data.map((spike) => (
-        <div key={spike.id} role="alert" className="rounded-xl border border-amber-300/70 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
-          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div key={spike.id} role="alert" className="rounded-lg border bg-card px-4 py-3 shadow-xs motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-300">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
             <div className="flex min-w-[14rem] flex-1 gap-3">
-              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
               <div className="space-y-0.5 text-sm">
                 <p className="font-medium">{t("insights.spike.title", { topic: spike.topic })}</p>
                 <p className="text-muted-foreground">
@@ -889,7 +896,7 @@ export function SpikeAlerts({ tickets = true }: { tickets?: boolean }) {
               </div>
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <Link href={spikeLink(inboxHref, spike)} className="text-sm font-medium underline underline-offset-2">
+              <Link href={spikeLink(inboxHref, spike)} className="rounded-sm px-1 text-sm font-medium underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none">
                 {t("insights.viewTickets")}
               </Link>
               {ai?.acknowledgeSpike && (
@@ -907,7 +914,7 @@ export function SpikeAlerts({ tickets = true }: { tickets?: boolean }) {
             </div>
           </div>
           {tickets && spike.latest.length > 0 && (
-            <ul className="mt-3 space-y-1 border-t border-amber-300/50 pt-3 text-sm dark:border-amber-500/20">
+            <ul className="mt-3 space-y-1 border-t pt-3 text-sm">
               {spike.latest.map((ticket) => (
                 <li key={ticket.id}>
                   <Link href={ticketHref(ticket.id)} className="flex items-baseline gap-2 underline-offset-2 hover:underline">
@@ -934,7 +941,7 @@ function SpikeHistory({ data }: { data: AiInsights }) {
   const when = (value: DateLike) => formatWhen(value, locale);
   return (
     <Section title={t("insights.spike.history")}>
-      <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+      <ul className="divide-y overflow-hidden rounded-lg border bg-card">
         {data.spikes.map((spike) => (
           <li key={spike.id}>
             <Link href={spikeLink(inboxHref, spike)} className="block space-y-0.5 px-4 py-2.5 text-sm transition-colors hover:bg-muted/50">

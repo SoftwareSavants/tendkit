@@ -52,7 +52,7 @@ export function SupportAsk() {
   if (!client.ask) return null;
 
   return (
-    <section className="space-y-3 rounded-xl border bg-card p-4">
+    <section className={cn("space-y-3", (turns.length > 0 || ask.isPending || ask.error) && "rounded-lg border bg-card p-4")}>
       {turns.length > 0 && (
         <ol className="space-y-4">
           {turns.map((turn, index) => (
@@ -92,7 +92,7 @@ export function SupportAsk() {
                         setRated(helpful);
                         rate.mutate(helpful);
                       }}
-                      className={cn("rounded-md border p-1.5 transition-colors hover:text-foreground", rated === helpful && "border-primary text-primary")}
+                      className={cn("rounded-md border p-1.5 transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none", rated === helpful && "border-primary text-primary")}
                     >
                       {helpful ? <ThumbsUp className="size-3.5" /> : <ThumbsDown className="size-3.5" />}
                     </button>
@@ -152,7 +152,12 @@ export function SupportAsk() {
           </Button>
         </form>
       )}
-      {ask.isPending && <p className="text-sm text-muted-foreground">{t("portal.ask.thinking")}</p>}
+      {ask.isPending && (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+          <Loader2 className="size-3.5 animate-spin" aria-hidden />
+          {t("portal.ask.thinking")}
+        </p>
+      )}
       {ask.error && <p className="text-sm text-destructive">{t("portal.ask.failed")}</p>}
     </section>
   );

@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Sparkles } from "lucide-react";
+import { AlertCircle, Loader2, Send, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +15,7 @@ import { useSupport, useCan } from "./provider";
 import type { AutopilotRecord, Outreach, OutreachKind, OutreachOverview, Spike } from "./client";
 import { fillPlaceholders, formatWhen } from "./format";
 import { Sources } from "./ai";
-import { MessageText } from "./parts";
+import { MessageText, ScreenState } from "./parts";
 
 /*
  * Proactive outreach: the queue in the inbox where messages drafted from your product's signals
@@ -41,11 +41,17 @@ export function OutreachQueue() {
   return (
     <div className="space-y-3">
       {queue.error ? (
-        <div className="rounded-xl border bg-card px-4 py-12 text-center">
-          <p className="text-sm text-destructive">{t("errors.load")}</p>
-          <Button variant="outline" size="sm" className="mt-3" onClick={() => queue.refetch()}>
-            {t("actions.retry")}
-          </Button>
+        <div className="rounded-lg border bg-card">
+          <ScreenState
+            icon={AlertCircle}
+            tone="error"
+            title={t("errors.load")}
+            action={
+              <Button variant="outline" size="sm" onClick={() => queue.refetch()}>
+                {t("actions.retry")}
+              </Button>
+            }
+          />
         </div>
       ) : !queue.data ? (
         <Skeleton className="h-48" />
@@ -56,7 +62,9 @@ export function OutreachQueue() {
           ))}
         </ul>
       ) : (
-        <p className="rounded-xl border bg-card px-4 py-16 text-center text-sm text-muted-foreground">{t("ai.outreach.empty")}</p>
+        <div className="rounded-lg border border-dashed">
+          <ScreenState icon={Send} title={t("ai.outreach.empty")} />
+        </div>
       )}
       <div>
         <button type="button" aria-expanded={showRecent} onClick={() => setShowRecent(!showRecent)} className="text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
@@ -96,7 +104,7 @@ function ProposalCard({ item }: { item: Outreach }) {
   const undelivered = item.status === "failed" && item.ticketId;
 
   return (
-    <li className="space-y-3 rounded-xl border bg-card p-4">
+    <li className="space-y-3 rounded-lg border bg-card p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <p className="min-w-0 text-sm">
           <bdi className="font-semibold">{item.customer.name}</bdi>
@@ -129,7 +137,7 @@ function ProposalCard({ item }: { item: Outreach }) {
           {t("ai.outreach.drafting")}
         </p>
       ) : (
-        <div className="space-y-2 rounded-lg border bg-background p-3">
+        <div className="space-y-2 rounded-md bg-muted/50 p-3">
           <p className="text-xs text-muted-foreground">
             <bdi>{item.contact ? t("ai.outreach.to", { name: item.contact.name ? `${item.contact.name} · ${item.contact.address ?? ""}` : (item.contact.address ?? "") }) : t("ai.outreach.noContact")}</bdi>
           </p>
@@ -153,7 +161,7 @@ function ProposalCard({ item }: { item: Outreach }) {
         </div>
       )}
 
-      {item.status === "held" && item.sendAt && <p className="text-sm text-amber-800 dark:text-amber-300">{t("ai.outreach.held", { time: clock(item.sendAt, locale) })}</p>}
+      {item.status === "held" && item.sendAt && <p className="text-sm font-medium text-foreground">{t("ai.outreach.held", { time: clock(item.sendAt, locale) })}</p>}
       {item.status === "pending" && item.autoBlock && <p className="text-sm text-muted-foreground">{t("ai.outreach.left", { reason: t(`ai.outreach.block.${item.autoBlock}`) })}</p>}
       {item.status === "failed" && <p className="text-sm text-destructive">{t("ai.outreach.failed", { reason: item.lastError ?? "" })}</p>}
       {error && <p className="text-sm text-destructive">{message(error, t("errors.send"))}</p>}
@@ -201,7 +209,7 @@ function RecentList({ items }: { items: Outreach[] }) {
   const { t, locale, ticketHref } = useSupport();
   if (!items.length) return <p className="mt-2 text-sm text-muted-foreground">{t("ai.autopilot.noExamples")}</p>;
   return (
-    <ul className="mt-2 divide-y overflow-hidden rounded-xl border bg-card">
+    <ul className="mt-2 divide-y overflow-hidden rounded-lg border bg-card">
       {items.map((item) => {
         const sent = item.auto ? t("ai.outreach.sentAuto") : t("ai.outreach.sent", { name: item.decidedBy?.name ?? "" });
         const how = item.status === "dismissed" ? t("ai.outreach.dismissed", { name: item.decidedBy?.name ?? "" }) : item.flaggedAt ? `${sent} · ${t("ai.autopilot.outcome.flagged")}` : sent;
@@ -235,18 +243,18 @@ function RecentList({ items }: { items: Outreach[] }) {
 
 const stageStyles: Record<OutreachKind["stage"], string> = {
   collecting: "bg-muted text-muted-foreground ring-border",
-  eligible: "bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300",
+  eligible: "bg-primary/10 text-primary ring-primary/20",
   on: "bg-primary text-primary-foreground ring-primary",
-  paused: "bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300",
+  paused: "bg-background text-foreground ring-border",
 };
 
 const PARTS: { key: "used" | "light" | "heavy" | "discarded" | "unhappy" | "flagged"; count: (r: AutopilotRecord) => number; className: string }[] = [
-  { key: "used", count: (r) => r.usedAsIs, className: "bg-emerald-600 dark:bg-emerald-500" },
-  { key: "light", count: (r) => r.lightlyEdited, className: "bg-emerald-600/45 dark:bg-emerald-500/45" },
-  { key: "heavy", count: (r) => r.heavilyEdited, className: "bg-amber-500" },
+  { key: "used", count: (r) => r.usedAsIs, className: "bg-primary" },
+  { key: "light", count: (r) => r.lightlyEdited, className: "bg-primary/45" },
+  { key: "heavy", count: (r) => r.heavilyEdited, className: "bg-muted-foreground" },
   { key: "discarded", count: (r) => r.discarded, className: "bg-muted-foreground/50" },
-  { key: "unhappy", count: (r) => r.cameBackUnhappy, className: "bg-red-400" },
-  { key: "flagged", count: (r) => r.flagged, className: "bg-red-600" },
+  { key: "unhappy", count: (r) => r.cameBackUnhappy, className: "bg-destructive/55" },
+  { key: "flagged", count: (r) => r.flagged, className: "bg-destructive" },
 ];
 
 /** In AI settings: each kind of outreach with its track record, and the switch that lets it send on its own. */
@@ -276,7 +284,7 @@ export function OutreachKinds() {
         <Skeleton className="h-24" />
       ) : data.kinds.length ? (
         <>
-          <ul className="divide-y rounded-xl border bg-card">
+          <ul className="divide-y rounded-lg border bg-card">
             {data.kinds.map((kind) => (
               <KindRow
                 key={kind.kind}
@@ -292,7 +300,7 @@ export function OutreachKinds() {
           <p className="text-sm text-muted-foreground">{t("ai.outreach.kindsRule", { drafts: data.minDrafts, days: data.windowDays, rate: percent(data.minRate) })}</p>
         </>
       ) : (
-        <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("ai.outreach.kindsEmpty")}</p>
+        <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("ai.outreach.kindsEmpty")}</p>
       )}
     </section>
   );
@@ -369,7 +377,7 @@ function KindRow({
         )}
       </div>
       {stage === "paused" && kind.pausedAt && (
-        <p className="text-sm text-amber-800 dark:text-amber-300">{t(kind.pauseReason === "flagged" ? "ai.outreach.pausedFlagged" : "ai.outreach.pausedNote", { when: formatWhen(kind.pausedAt, locale) })}</p>
+        <p className="text-sm font-medium text-foreground">{t(kind.pauseReason === "flagged" ? "ai.outreach.pausedFlagged" : "ai.outreach.pausedNote", { when: formatWhen(kind.pausedAt, locale) })}</p>
       )}
       {stage === "on" && kind.enabledBy && kind.enabledAt && (
         <p className="text-xs text-muted-foreground">{t("ai.autopilot.enabledBy", { name: kind.enabledBy.name, when: formatWhen(kind.enabledAt, locale) })}</p>

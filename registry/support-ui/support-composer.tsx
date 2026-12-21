@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookmarkPlus, Loader2, Paperclip, Plus, Sparkles, X } from "lucide-react";
+import { BookmarkPlus, Loader2, Lock, Paperclip, Plus, Sparkles, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,6 +15,7 @@ import { ProposedActions, undecidedActions } from "./actions";
 import { HeldReply, useAutopilotReason } from "./autopilot";
 import { VoiceButton, VoicePanel, useVoice, useVoiceEngine, type VoiceIntent } from "./voice";
 import { SendLaterMenu } from "./send-later";
+import { Kbd, useModKey, useShortcuts } from "./parts";
 
 type Mode = "reply" | "note";
 
@@ -322,40 +323,55 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
     if (mode === "reply" && undecided.length) return setConfirming({ status: status ?? "waiting", sendAt });
     send.mutate({ status, sendAt });
   };
+  // R and N, from anywhere on the ticket: the reply box or a note, ready to type in.
+  const mod = useModKey();
+  const compose = (next: Mode) => {
+    if (!modes.includes(next) || voiceOn) return;
+    setMode(next);
+    requestAnimationFrame(() => {
+      const el = box.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+      el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+  };
+  useShortcuts({ r: () => compose("reply"), n: () => compose("note") });
+
   const tooLong = maxLength !== null && text.length > maxLength;
   const canSend = text.trim().length > 0 && !tooLong && uploading === 0 && !send.isPending && busy === null && !voiceOn && (mode === "note" || !blocked);
 
   return (
-    <div className={cn("rounded-xl border bg-card", mode === "note" && "border-amber-300/60 dark:border-amber-500/30")}>
-      <div className="flex items-center gap-1 border-b px-2 pt-1" role="tablist">
-        {modes.map((m) => (
-          <button
-            key={m}
-            type="button"
-            role="tab"
-            aria-selected={mode === m}
-            disabled={voiceOn}
-            onClick={() => setMode(m)}
-            className={cn(
-              "-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors",
-              mode === m
-                ? m === "note"
-                  ? "border-amber-500 text-amber-700 dark:text-amber-300"
-                  : "border-primary text-primary"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {t(m === "reply" ? "composer.reply" : "composer.note")}
-          </button>
-        ))}
-      </div>
-
-      {mode === "reply" && blocked ? (
-        <p className="px-4 py-5 text-sm text-muted-foreground">{t(`composer.blocked.${blocked}`)}</p>
-      ) : (
-        <>
-          {mode === "reply" && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 pt-3 text-xs text-muted-foreground">
+    <div
+      className={cn(
+        "rounded-lg border bg-card shadow-xs transition-[border-color,box-shadow,background-color] duration-200 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20",
+        mode === "note" && "border-dashed bg-muted/40"
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pt-3">
+        <div className="inline-flex h-7 items-center rounded-md bg-muted p-0.5" role="tablist">
+          {modes.map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={mode === m}
+              aria-keyshortcuts={m === "reply" ? "r" : "n"}
+              title={`${t(m === "reply" ? "shortcuts.writeReply" : "shortcuts.writeNote")} (${m === "reply" ? "R" : "N"})`}
+              disabled={voiceOn}
+              onClick={() => setMode(m)}
+              className={cn(
+                "inline-flex h-6 items-center gap-1.5 rounded-[calc(var(--radius)-4px)] px-2.5 text-xs font-medium transition-[color,background-color,box-shadow] focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-60",
+                mode === m ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {m === "note" && <Lock className="size-3" aria-hidden />}
+              {t(m === "reply" ? "composer.reply" : "composer.note")}
+            </button>
+          ))}
+        </div>
+        {mode === "reply" && !blocked && (
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
               <span>
                 {t("composer.to")} <bdi className="text-foreground">{recipient}</bdi>
               </span>
@@ -408,7 +424,13 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
                 </span>
               )}
             </div>
-          )}
+        )}
+      </div>
+
+      {mode === "reply" && blocked ? (
+        <p className="px-4 py-5 text-sm text-muted-foreground">{t(`composer.blocked.${blocked}`)}</p>
+      ) : (
+        <>
           {mode === "reply" && held && <HeldReply ticketId={ticketId} suggestion={held} />}
           {mode === "reply" && asking && <DraftQuestions key={asking.id} ticketId={ticketId} suggestion={asking} onSkip={() => setSkipped(asking.id)} />}
           {mode === "reply" && draft && <DraftBar suggestion={draft} applied={applied} onUse={applyDraft} onDiscard={discardDraft} />}
@@ -460,11 +482,15 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
                 } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSend) {
                   e.preventDefault();
                   trySend(null);
+                } else if (e.key === "Escape" && !voiceOn) {
+                  // Hands the keyboard back to the ticket's shortcuts.
+                  e.currentTarget.blur();
                 }
               }}
               placeholder={t(mode === "reply" ? (hasAnswers ? "composer.replyPlaceholderAnswers" : "composer.replyPlaceholder") : "composer.notePlaceholder")}
-              className="min-h-28 resize-y border-0 bg-transparent px-4 shadow-none focus-visible:ring-0 dark:bg-transparent"
+              className="min-h-28 resize-y rounded-none border-0 bg-transparent px-4 py-3 leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent"
               aria-label={t(mode === "reply" ? "composer.reply" : "composer.note")}
+              aria-keyshortcuts={`${mod === "Ctrl" ? "Control" : "Meta"}+Enter`}
               aria-controls={picking ? "support-answers" : undefined}
               aria-activedescendant={picking && matches[activeAnswer] ? answerOptionId(matches[activeAnswer]!.id) : undefined}
             />
@@ -489,8 +515,9 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
           )}
           {error && <p className="px-4 pb-2 text-sm text-destructive">{error}</p>}
           {confirming && undecided.length > 0 && (
-            <div role="alert" className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2 text-sm dark:border-amber-500/30 dark:bg-amber-500/10">
-              <p className="min-w-0 flex-1 basis-64">{t("ai.actions.unapproved", { titles: undecided.map((a) => a.title).join(", ") })}</p>
+            <div role="alert" className="mx-3 mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
+              <p className="flex min-w-0 flex-1 basis-64 gap-2">
+                <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />{t("ai.actions.unapproved", { titles: undecided.map((a) => a.title).join(", ") })}</p>
               <span className="flex shrink-0 items-center gap-1.5">
                 <Button type="button" size="sm" variant="ghost" className="h-7" onClick={() => setConfirming(null)}>
                   {t("ai.actions.review")}
@@ -513,14 +540,22 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
               showWriteUp={!applied && history.length === 0}
             />
           )}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-2 pt-1 pb-2">
+            <div className="flex items-center gap-0.5">
               {attachmentsAllowed && (
                 <>
                   <input ref={fileInput} type="file" multiple hidden onChange={(e) => upload(e.target.files)} />
-                  <Button type="button" variant="ghost" size="sm" onClick={() => fileInput.current?.click()} disabled={uploading > 0}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 text-muted-foreground hover:text-foreground"
+                    onClick={() => fileInput.current?.click()}
+                    disabled={uploading > 0}
+                    aria-label={t("composer.attach")}
+                    title={t("composer.attach")}
+                  >
                     {uploading ? <Loader2 className="size-4 animate-spin" /> : <Paperclip className="size-4" />}
-                    {t("composer.attach")}
                   </Button>
                 </>
               )}
@@ -530,7 +565,7 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
                   type="button"
                   variant="ghost"
                   size="icon"
-                  className="size-8"
+                  className="size-8 text-muted-foreground hover:text-foreground"
                   title={t("ai.answers.saveReply")}
                   aria-label={t("ai.answers.saveReply")}
                   disabled={busy !== null}
@@ -540,13 +575,13 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
                 </Button>
               )}
               {mode === "reply" && canSuggest && !text.trim() && !voiceOn && (
-                <Button type="button" variant="ghost" size="sm" onClick={() => runAi("suggest")} disabled={busy !== null}>
+                <Button type="button" variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground" onClick={() => runAi("suggest")} disabled={busy !== null}>
                   {busy === "suggest" ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
                   {t("ai.suggest")}
                 </Button>
               )}
               {maxLength !== null && (
-                <span className={cn("text-xs tabular-nums", tooLong ? "text-destructive" : "text-muted-foreground")}>
+                <span className={cn("ms-2 text-xs tabular-nums", tooLong ? "text-destructive" : "text-muted-foreground")}>
                   {text.length}/{maxLength}
                 </span>
               )}
@@ -558,15 +593,17 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
                     {t("composer.sendAndSolve")}
                   </Button>
                   {canSchedule && <SendLaterMenu disabled={!canSend} onSchedule={(sendAt) => trySend("waiting", sendAt)} />}
-                  <Button type="button" size="sm" disabled={!canSend} onClick={() => trySend("waiting")}>
+                  <Button type="button" size="sm" disabled={!canSend} onClick={() => trySend("waiting")} className="gap-2">
                     {send.isPending && <Loader2 className="size-4 animate-spin" />}
                     {t("composer.send")}
+                    <SendKeys mod={mod} />
                   </Button>
                 </>
               ) : (
-                <Button type="button" size="sm" disabled={!canSend} onClick={() => send.mutate({ status: null })}>
+                <Button type="button" size="sm" disabled={!canSend} onClick={() => send.mutate({ status: null })} className="gap-2">
                   {send.isPending && <Loader2 className="size-4 animate-spin" />}
                   {t("composer.addNote")}
+                  <SendKeys mod={mod} />
                 </Button>
               )}
             </div>
@@ -579,6 +616,16 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
         from={answerFrom !== null ? { ticketId, text: answerFrom } : undefined}
       />
     </div>
+  );
+}
+
+/** "⌘ ↵" inside the send button, on screens wide enough to have a keyboard. Hidden from screen readers: the button's name stays "Send". */
+function SendKeys({ mod }: { mod: string }) {
+  return (
+    <span aria-hidden dir="ltr" className="-me-1 hidden items-center gap-0.5 sm:inline-flex">
+      <Kbd className="h-4 min-w-4 border-primary-foreground/20 bg-primary-foreground/10 px-0.5 text-[10px] text-primary-foreground/80">{mod === "Ctrl" ? "Ctrl" : mod}</Kbd>
+      <Kbd className="h-4 min-w-4 border-primary-foreground/20 bg-primary-foreground/10 px-0.5 text-[10px] text-primary-foreground/80">{"\u21b5"}</Kbd>
+    </span>
   );
 }
 

@@ -27,19 +27,19 @@ const percent = (rate: number) => Math.floor(rate * 100);
 
 const stageStyles: Record<AutopilotTopic["stage"], string> = {
   collecting: "bg-muted text-muted-foreground ring-border",
-  eligible: "bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300",
+  eligible: "bg-primary/10 text-primary ring-primary/20",
   on: "bg-primary text-primary-foreground ring-primary",
-  paused: "bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300",
+  paused: "bg-background text-foreground ring-border",
 };
 
-/** How the window's drafts ended. What went right is green, as the "Ready" it adds up to; what didn't is amber, grey and red. */
+/** How the window's drafts ended, in theme colors: what went right in primary, as the "Ready" it adds up to; rewrites and discards in grey; what went wrong in destructive. */
 const PARTS: { key: "used" | "light" | "heavy" | "discarded" | "unhappy" | "flagged"; count: (r: AutopilotRecord) => number; className: string }[] = [
-  { key: "used", count: (r) => r.usedAsIs, className: "bg-emerald-600 dark:bg-emerald-500" },
-  { key: "light", count: (r) => r.lightlyEdited, className: "bg-emerald-600/45 dark:bg-emerald-500/45" },
-  { key: "heavy", count: (r) => r.heavilyEdited, className: "bg-amber-500" },
+  { key: "used", count: (r) => r.usedAsIs, className: "bg-primary" },
+  { key: "light", count: (r) => r.lightlyEdited, className: "bg-primary/45" },
+  { key: "heavy", count: (r) => r.heavilyEdited, className: "bg-muted-foreground" },
   { key: "discarded", count: (r) => r.discarded, className: "bg-muted-foreground/50" },
-  { key: "unhappy", count: (r) => r.cameBackUnhappy, className: "bg-red-400" },
-  { key: "flagged", count: (r) => r.flagged, className: "bg-red-600" },
+  { key: "unhappy", count: (r) => r.cameBackUnhappy, className: "bg-destructive/55" },
+  { key: "flagged", count: (r) => r.flagged, className: "bg-destructive" },
 ];
 
 /** The Autopilot section of AI settings. */
@@ -75,7 +75,7 @@ export function AutopilotSettings() {
       </div>
 
       {data?.stopped && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/60 bg-amber-50 px-4 py-3 dark:border-amber-500/30 dark:bg-amber-500/10">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed bg-muted/50 px-4 py-3">
           <div className="text-sm">
             <p className="font-medium">{t("ai.autopilot.stopped")}</p>
             {data.stoppedBy && data.stoppedAt && (
@@ -98,7 +98,7 @@ export function AutopilotSettings() {
         <Skeleton className="h-32" />
       ) : data.topics.length ? (
         <>
-          <ul className="divide-y rounded-xl border bg-card">
+          <ul className="divide-y rounded-lg border bg-card">
             {data.topics.map((topic) => (
               <TopicRow
                 key={topic.topic}
@@ -116,7 +116,7 @@ export function AutopilotSettings() {
           <Bar overview={data} manage={manage} />
         </>
       ) : (
-        <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("ai.autopilot.empty")}</p>
+        <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("ai.autopilot.empty")}</p>
       )}
 
       {switchingOn && data && (
@@ -228,7 +228,7 @@ function TopicRow({
       </div>
 
       {stage === "paused" && topic.pausedAt && (
-        <p className="text-sm text-amber-800 dark:text-amber-300">
+        <p className="text-sm font-medium text-foreground">
           {topic.pauseReason === "flagged"
             ? t("ai.autopilot.pausedFlagged", { when: formatWhen(topic.pausedAt, locale) })
             : t("ai.autopilot.pausedQuality", { when: formatWhen(topic.pausedAt, locale), rate: percent(overview.minRate) })}
@@ -296,7 +296,7 @@ function Bar({ overview, manage }: { overview: AutopilotOverview; manage: boolea
       </p>
       {open && (
         <form
-          className="space-y-2 rounded-xl border bg-card p-3"
+          className="space-y-2 rounded-lg border bg-card p-3"
           onSubmit={(e) => {
             e.preventDefault();
             if (valid) save.mutate();
@@ -369,7 +369,7 @@ function SwitchOnDialog({ topic, holdMinutes, onClose, onConfirm }: { topic: Aut
 const outcomeStyles: Record<AutopilotExample["outcome"], string> = {
   used: "text-foreground",
   light: "text-foreground",
-  heavy: "text-amber-700 dark:text-amber-300",
+  heavy: "font-medium text-foreground",
   discarded: "text-muted-foreground",
   flagged: "text-destructive",
   unhappy: "text-destructive",
@@ -401,7 +401,7 @@ function ExamplesDialog({ topic, onClose }: { topic: string; onClose: () => void
             <Skeleton className="h-40" />
           ) : examples.data.length ? (
             examples.data.map((example) => (
-              <article key={example.suggestionId} className="space-y-2 rounded-xl border p-3">
+              <article key={example.suggestionId} className="space-y-2 rounded-lg border p-3">
                 <header className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <span className={cn("font-medium", outcomeStyles[example.outcome])}>{t(`ai.autopilot.outcome.${example.outcome}`)}</span>
                   {example.byAutopilot && <span>{t("ai.autopilot.name")}</span>}

@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Loader2, Plus, Redo2, Trash2, X } from "lucide-react";
+import { AlertCircle, Check, Loader2, Plus, Redo2, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ScreenState } from "./parts";
 import { useSupport } from "./provider";
 import type { FollowUp, FollowUpSettings, FollowUpStep, TicketDetail, TimelineEvent, TimelineMessage } from "./client";
 import { formatSendAt, formatTimestamp, localTimeZone } from "./format";
@@ -44,11 +45,17 @@ export function SupportFollowUpSettings() {
   if (!client.getFollowUpSettings || !client.updateFollowUpSettings) return null;
   if (settings.error) {
     return (
-      <div className="rounded-xl border bg-card px-4 py-12 text-center">
-        <p className="text-sm text-destructive">{t("errors.load")}</p>
-        <Button variant="outline" size="sm" className="mt-3" onClick={() => settings.refetch()}>
-          {t("actions.retry")}
-        </Button>
+      <div className="rounded-lg border bg-card">
+        <ScreenState
+          icon={AlertCircle}
+          tone="error"
+          title={t("errors.load")}
+          action={
+            <Button variant="outline" size="sm" onClick={() => settings.refetch()}>
+              {t("actions.retry")}
+            </Button>
+          }
+        />
       </div>
     );
   }
@@ -76,7 +83,7 @@ export function SupportFollowUpSettings() {
         </div>
         <ol className="space-y-3">
           {form.steps.map((step, index) => (
-            <li key={index} className="space-y-3 rounded-xl border bg-card p-4">
+            <li key={index} className="space-y-3 rounded-lg border bg-card p-4">
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="font-medium">{t("followUps.settings.step", { number: index + 1 })}</span>
                 <span className="text-muted-foreground">·</span>
@@ -249,7 +256,7 @@ export function TicketFollowUp({ detail }: { detail: TicketDetail }) {
   const canSet = Boolean(client.setFollowUp);
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-dashed px-4 py-2.5 text-sm">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-dashed px-4 py-2.5 text-sm">
       <Redo2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       {at ? (
         <time dateTime={at.toISOString()} title={`${formatTimestamp(at, locale)} (${localTimeZone()})`} className="tabular-nums">

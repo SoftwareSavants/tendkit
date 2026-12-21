@@ -211,7 +211,7 @@ function Customize({
 
       <Separator />
 
-      <Field label="Response target" hint="responseTargetMinutes: when a customer's wait turns red.">
+      <Field label="Response target" hint="responseTargetMinutes: when a customer's wait shows as late.">
         <Segmented
           value={String(settings.responseTargetMinutes)}
           options={RESPONSE_TARGETS.map((r) => ({ id: String(r.minutes), label: r.label }))}

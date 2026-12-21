@@ -44,7 +44,15 @@
     },
     "newTicket": "New ticket",
     "scheduled": "Scheduled {when}",
-    "followUp": "Follow-up {when}"
+    "followUp": "Follow-up {when}",
+    "emptyBody": {
+      "open": "New messages from customers land here.",
+      "waiting": "Tickets move here once you reply, until the customer writes back.",
+      "solved": "Tickets you solve are kept here.",
+      "spam": "Senders you mark as spam are kept out of the inbox.",
+      "search": "Try a name, an email address or another word.",
+      "all": "Clear the filters to see every ticket."
+    }
   },
   "ticket": {
     "back": "Support",
@@ -92,7 +100,8 @@
       "startedAuto": "Sent automatically from a signal"
     },
     "account": "Account",
-    "message": "Message"
+    "message": "Message",
+    "conversation": "Conversation"
   },
   "composer": {
     "reply": "Reply",
@@ -874,5 +883,24 @@
       "save": "Save",
       "saved": "Saved"
     }
+  },
+  "shortcuts": {
+    "title": "Keyboard shortcuts",
+    "description": "Single keys work whenever you're not typing.",
+    "inbox": "Inbox",
+    "ticket": "Ticket",
+    "reply": "Reply box",
+    "move": "Move through tickets",
+    "open": "Open the ticket",
+    "search": "Search",
+    "help": "Show shortcuts",
+    "next": "Next ticket",
+    "previous": "Previous ticket",
+    "back": "Back to the inbox",
+    "writeReply": "Write a reply",
+    "writeNote": "Write an internal note",
+    "solve": "Mark solved",
+    "send": "Send",
+    "leave": "Leave the reply box"
   }
 }

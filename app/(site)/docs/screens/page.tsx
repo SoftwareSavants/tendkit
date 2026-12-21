@@ -53,6 +53,7 @@ export default function Screens() {
         { id: "connect-the-api", title: "Connect the API" },
         { id: "mount-the-screens", title: "Mount the screens" },
         { id: "provider-props", title: "Provider props" },
+        { id: "keyboard", title: "Keyboard" },
         { id: "writing-first", title: "Writing first" },
         { id: "send-later", title: "Send later" },
         { id: "follow-ups", title: "Follow-ups" },
@@ -92,7 +93,7 @@ export default function Screens() {
           { name: "inboxHref", type: "string", required: true, description: "Where the ticket screen's back link goes." },
           { name: "ticketHref", type: "(id) => string", required: true, description: "The URL of a ticket." },
           { name: "customerPanel", type: "(detail) => ReactNode", description: "Your own component next to every ticket. For a plain list of account details, return them from your directory's describeCustomer instead." },
-          { name: "responseTargetMinutes", type: "number", default: "240", description: "How long a customer may wait before the wait turns red. It turns amber at three quarters." },
+          { name: "responseTargetMinutes", type: "number", default: "240", description: "How long a customer may wait before the wait shows as late, in your destructive color. From three quarters of it, the wait is set in bold." },
           { name: "t", type: "(key, values) => string", default: "English", description: "Translations. See below." },
           { name: "locale", type: "string", default: '"en"', description: "For dates and numbers." },
           { name: "speechLocale", type: "string", default: "locale", description: 'The language voice listens in when the browser does the listening. Speech recognition wants a region, such as "fr-FR", where a UI locale is often just "fr".' },
@@ -101,6 +102,16 @@ export default function Screens() {
       <Callout title="Try the props">
         The <Link href="/demo">demo</Link> lets you change the theme, the response target and the account panel live.
       </Callout>
+
+      <H2 id="keyboard">Keyboard</H2>
+      <p>
+        The inbox and the ticket answer to single keys whenever nobody is typing: <kbd>J</kbd> and <kbd>K</kbd> move through
+        the list (and, on a ticket, to the next and previous one in it), <kbd>Enter</kbd> opens, <kbd>/</kbd> searches,{" "}
+        <kbd>R</kbd> writes a reply, <kbd>N</kbd> an internal note, <kbd>E</kbd> marks the ticket solved and <kbd>U</kbd> goes
+        back to the inbox. <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd> sends, <kbd>Esc</kbd> leaves the reply box, and{" "}
+        <kbd>?</kbd> lists them all. Nothing fires inside a text field, a menu or a dialog, or with a modifier held, so the
+        keys don&apos;t collide with your app&apos;s own shortcuts.
+      </p>
 
       <H2 id="writing-first">Writing first</H2>
       <p>

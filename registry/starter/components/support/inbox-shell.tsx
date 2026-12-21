@@ -69,14 +69,14 @@ function Nav() {
   // Tickets belong to the inbox.
   const current = links.findLast((link) => pathname.startsWith(link.href))?.href;
   return (
-    <nav className="mb-6 flex gap-1 border-b">
+    <nav aria-label="Support" className="mb-6 flex gap-1 overflow-x-auto border-b [scrollbar-width:none]">
       {links.map((link) => (
         <Link
           key={link.href}
           href={link.href}
           aria-current={link.href === current ? "page" : undefined}
           className={cn(
-            "-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors",
+            "-mb-px shrink-0 border-b-2 px-3 py-2 text-sm font-medium transition-colors focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
             link.href === current ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
           )}
         >
@@ -89,9 +89,9 @@ function Nav() {
 
 function Loading() {
   return (
-    <div className="space-y-3">
-      <Skeleton className="h-9 w-48" />
-      <Skeleton className="h-96" />
+    <div className="space-y-4" aria-busy>
+      <Skeleton className="h-8 w-64" />
+      <Skeleton className="h-96 rounded-lg" />
     </div>
   );
 }

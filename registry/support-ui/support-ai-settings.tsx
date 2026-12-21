@@ -3,13 +3,14 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Loader2, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
+import { AlertCircle, Check, Loader2, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { OutreachKinds } from "./outreach";
+import { ScreenState } from "./parts";
 import { useSupport, useCan } from "./provider";
 import type { ActionSetting, ApprovedAnswer, Gap, GuidanceSuggestion } from "./client";
 import { formatWhen } from "./format";
@@ -53,11 +54,17 @@ export function SupportAiSettings() {
   if (!ai) return null;
   if (settings.error) {
     return (
-      <div className="rounded-xl border bg-card px-4 py-12 text-center">
-        <p className="text-sm text-destructive">{t("errors.load")}</p>
-        <Button variant="outline" size="sm" className="mt-3" onClick={() => settings.refetch()}>
-          {t("actions.retry")}
-        </Button>
+      <div className="rounded-lg border bg-card">
+        <ScreenState
+          icon={AlertCircle}
+          tone="error"
+          title={t("errors.load")}
+          action={
+            <Button variant="outline" size="sm" onClick={() => settings.refetch()}>
+              {t("actions.retry")}
+            </Button>
+          }
+        />
       </div>
     );
   }
@@ -198,7 +205,7 @@ export function SupportAiSettings() {
           )}
         </div>
         {saved.sources.length ? (
-          <ul className="divide-y rounded-xl border bg-card">
+          <ul className="divide-y rounded-lg border bg-card">
             {saved.sources.map((source) => (
               <li key={source.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm">
                 <bdi className="font-medium">{source.id}</bdi>
@@ -211,7 +218,7 @@ export function SupportAiSettings() {
             ))}
           </ul>
         ) : (
-          <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("ai.settings.noSources")}</p>
+          <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("ai.settings.noSources")}</p>
         )}
         {sync.error && <p className="text-sm text-destructive">{t("ai.failed")}</p>}
       </section>
@@ -245,7 +252,7 @@ function Actions({ actions }: { actions: ActionSetting[] }) {
         <h2 className="text-sm font-medium">{t("ai.actions.heading")}</h2>
         <p className="text-sm text-muted-foreground">{t("ai.actions.help")}</p>
       </div>
-      <ul className="divide-y rounded-xl border bg-card">
+      <ul className="divide-y rounded-lg border bg-card">
         {actions.map((action) => {
           const lookup = action.approval === "never";
           // While the change is on its way, the switch shows where it's going.
@@ -307,7 +314,7 @@ function GuidanceSuggestions({ onAccepted }: { onAccepted: (rule: string) => voi
         const rule = rules[suggestion.id] ?? suggestion.rule;
         const busy = decide.isPending && decide.variables?.id === suggestion.id;
         return (
-          <li key={suggestion.id} className="space-y-2 rounded-xl border bg-card p-3">
+          <li key={suggestion.id} className="space-y-2 rounded-lg border bg-card p-3">
             <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
               <Sparkles className="size-3.5 text-primary" />
               {t("ai.guidanceSuggestions.label")}
@@ -388,7 +395,7 @@ function ApprovedAnswers() {
         </Button>
       </div>
       {answers.data?.length ? (
-        <ul className="divide-y rounded-xl border bg-card">
+        <ul className="divide-y rounded-lg border bg-card">
           {answers.data.map((answer) => (
             <li key={answer.id} className="flex items-center gap-3 px-4 py-3">
               <div className="min-w-0 flex-1">
@@ -430,7 +437,7 @@ function ApprovedAnswers() {
           ))}
         </ul>
       ) : answers.data ? (
-        <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("ai.answers.empty")}</p>
+        <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("ai.answers.empty")}</p>
       ) : (
         <Skeleton className="h-16" />
       )}
@@ -460,7 +467,7 @@ function Gaps() {
         <p className="text-sm text-muted-foreground">{t("ai.gaps.help")}</p>
       </div>
       {gaps.data?.length ? (
-        <ul className="divide-y rounded-xl border bg-card">
+        <ul className="divide-y rounded-lg border bg-card">
           {gaps.data.map((gap) => (
             <li key={gap.id} className="space-y-2 px-4 py-3">
               <div>
@@ -501,7 +508,7 @@ function Gaps() {
           ))}
         </ul>
       ) : gaps.data ? (
-        <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("ai.gaps.empty")}</p>
+        <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("ai.gaps.empty")}</p>
       ) : (
         <Skeleton className="h-16" />
       )}

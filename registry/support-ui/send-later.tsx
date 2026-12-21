@@ -219,7 +219,7 @@ function ScheduledReplyCard({ ticketId, reply, agents }: { ticketId: string; rep
   const sendAt = new Date(reply.sendAt);
 
   return (
-    <article className="rounded-xl border border-dashed border-primary/30 p-4">
+    <article className="rounded-lg border border-dashed border-primary/30 p-4">
       <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
         <AgentAvatar name={name} />
         <bdi className="text-sm font-medium text-foreground">{reply.authorId === viewerId ? t("inbox.you") : name}</bdi>

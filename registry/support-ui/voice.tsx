@@ -450,7 +450,7 @@ function VoiceLevel({ stream }: { stream: MediaStream | null }) {
 
   return (
     <span className="flex items-center gap-2" aria-hidden>
-      <span className="size-2 animate-pulse rounded-full bg-red-500" />
+      <span className="size-2 animate-pulse rounded-full bg-destructive" />
       {stream && (
         <span ref={bars} className="flex h-5 items-center gap-0.5">
           {Array.from({ length: BARS }, (_, i) => (
@@ -474,7 +474,7 @@ function VoiceClock({ startedAt }: { startedAt: number }) {
     return () => clearInterval(timer);
   }, [startedAt]);
   return (
-    <span className={cn(VOICE_MAX_SECONDS - seconds <= 15 && "text-amber-700 dark:text-amber-300")}>
+    <span className={cn(VOICE_MAX_SECONDS - seconds <= 15 && "font-medium text-foreground")}>
       {clock(seconds)} / {clock(VOICE_MAX_SECONDS)}
     </span>
   );
