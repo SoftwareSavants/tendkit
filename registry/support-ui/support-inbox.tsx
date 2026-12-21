@@ -240,7 +240,7 @@ export function SupportInbox() {
   const timeColumn = t(status === "open" ? "inbox.columns.waiting" : status === "solved" ? "inbox.columns.solved" : "inbox.columns.updated");
 
   return (
-    <div className="@container space-y-4">
+    <div className="@container/inbox space-y-4">
       {!filtered && <SpikeAlerts tickets={false} />}
       {filtered && (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -530,14 +530,14 @@ function BulkBar({
       <div
         role="toolbar"
         aria-label={t("inbox.bulk.label")}
-        className="pointer-events-auto flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2 motion-safe:duration-200"
+        className="pointer-events-auto flex max-w-full flex-wrap items-center gap-0.5 whitespace-nowrap rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2 motion-safe:duration-200"
       >
         <span className="flex items-center gap-2 ps-2 pe-1 text-sm font-medium tabular-nums" role="status">
           {run.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
           {t("inbox.bulk.selected", { count: ids.length })}
         </span>
         {ids.length < total && (
-          <button type="button" className={cn(button, "hidden text-muted-foreground @lg:inline-flex")} onClick={onSelectAll}>
+          <button type="button" className={cn(button, "hidden text-muted-foreground @lg/inbox:inline-flex")} onClick={onSelectAll}>
             {t("inbox.bulk.selectAll", { count: total })}
           </button>
         )}
@@ -583,7 +583,7 @@ function BulkBar({
         {can("status") && (
           <button type="button" className={button} disabled={run.isPending} onClick={() => pick({ status: "solved" })} aria-label={t("inbox.bulk.solve")} title={t("inbox.bulk.solve")}>
             <StatusIcon status="solved" />
-            <span className="hidden @lg:inline">{t("inbox.bulk.solve")}</span>
+            <span className="hidden @lg/inbox:inline">{t("inbox.bulk.solve")}</span>
           </button>
         )}
         {can("spam") && (
@@ -596,7 +596,7 @@ function BulkBar({
             title={t("inbox.bulk.spam")}
           >
             <Ban className="size-3.5" aria-hidden />
-            <span className="hidden @lg:inline">{t("inbox.bulk.spam")}</span>
+            <span className="hidden @lg/inbox:inline">{t("inbox.bulk.spam")}</span>
           </button>
         )}
         <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />
