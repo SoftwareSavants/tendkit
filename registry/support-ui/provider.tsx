@@ -129,6 +129,15 @@ export function useSupport() {
   return value;
 }
 
+/**
+ * Inside a composed screen such as `SupportWorkspace`: the same provider with some of its values
+ * replaced, such as where ticket links go. Screens outside it are unaffected.
+ */
+export function SupportScope({ children, ...override }: Partial<Pick<SupportContextValue, "ticketHref" | "inboxHref">> & { children: ReactNode }) {
+  const outer = useSupport();
+  return <SupportContext.Provider value={{ ...outer, ...override }}>{children}</SupportContext.Provider>;
+}
+
 /** Whether the signed-in agent may do something. True when the provider has no `permissions`. */
 export function useCan() {
   const { permissions } = useSupport();

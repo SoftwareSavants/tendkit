@@ -3,17 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { AlertCircle, CheckCheck, ChevronLeft, ChevronRight, Clock, Inbox, Redo2, Search, SearchX, Sparkles, X } from "lucide-react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertCircle, Ban, Check, CheckCheck, ChevronLeft, ChevronRight, Clock, Inbox, Loader2, Minus, Redo2, Search, SearchX, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useSupport } from "./provider";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { useSupport, useCan } from "./provider";
 import type { TicketListItem, TicketStatus } from "./client";
 import { contactLabel, formatDuration, formatSendAt, formatWhen, waitLevel } from "./format";
-import { AgentAvatar, Kbd, ScreenState, ShortcutsDialog, ShortcutsHint, TICKET_SHORTCUTS, UnknownSenderBadge, useShortcuts } from "./parts";
+import { AgentAvatar, Kbd, ScreenState, ShortcutsDialog, ShortcutsHint, StatusIcon, TICKET_SHORTCUTS, UnknownSenderBadge, commandShortcut, useModKey, useShortcuts, useWorkspace } from "./parts";
+import { SupportCommandMenu } from "./support-command";
 import { UrgencyMark } from "./ai";
 import { SpikeAlerts } from "./support-insights";
 import { NewTicketButton } from "./new-ticket-dialog";
@@ -44,6 +46,10 @@ export function SupportInbox() {
   const search = params.get("q") ?? "";
   const [draft, setDraft] = useState(search);
   const searchBox = useRef<HTMLInputElement>(null);
+  const workspace = useWorkspace();
+  const activeId = workspace?.ticketId ?? null;
+  const { ticketHref } = useSupport();
+  const mod = useModKey();
   const rows = useRef<HTMLUListElement>(null);
   const [help, setHelp] = useState(false);
 
@@ -105,6 +111,9 @@ export function SupportInbox() {
     ...(counts.data?.spam || status === "spam" ? ["spam" as const] : []),
   ];
   const current = outreach ? "outreach" : status;
+  // The counts are the whole inbox's, so they'd mislead next to a filtered list.
+  const tabCount = (tab: (typeof tabs)[number]) =>
+    tab === "outreach" ? proposals.data?.length : !filtered && tab !== "solved" && tab !== "all" ? counts.data?.[tab] : undefined;
   // Scrolls the tab strip, and nothing else, until the current tab shows. Counts arriving change its width.
   const strip = useRef<HTMLDivElement>(null);
   const tabCounts = `${counts.data?.open}/${counts.data?.waiting}/${counts.data?.spam}/${proposals.data?.length}`;
@@ -126,23 +135,91 @@ export function SupportInbox() {
   const to = Math.min(page * PAGE_SIZE, total);
 
   // The keyboard: j and k (or the arrows) move through the list, Enter opens, / searches, ? lists them.
+  // Next to an open ticket (a split workspace) they open the next one instead.
   const items = list.data?.items;
-  const focusRow = (index: number) => {
-    const links = rows.current?.querySelectorAll<HTMLAnchorElement>("[data-ticket-row]");
-    if (!links?.length) return;
-    const current = Array.from(links).indexOf(document.activeElement as HTMLAnchorElement);
-    const next = index === Infinity ? Math.min(links.length - 1, current + 1) : index === -Infinity ? Math.max(0, current - 1) : index;
-    links[current === -1 ? 0 : next]?.focus();
-    links[current === -1 ? 0 : next]?.scrollIntoView({ block: "nearest" });
+  const ids = items?.map((item) => item.id) ?? [];
+  const rowLinks = () => Array.from(rows.current?.querySelectorAll<HTMLAnchorElement>("[data-ticket-row]") ?? []);
+  /** The row the keyboard is on: the focused one, else the open ticket's. */
+  const currentId = () => {
+    const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-ticket-row]")?.dataset.ticketRow;
+    return focused ?? (activeId && ids.includes(activeId) ? activeId : null);
   };
+  const focusId = (id: string) => {
+    const row = rows.current?.querySelector<HTMLAnchorElement>(`[data-ticket-row="${CSS.escape(id)}"]`);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  };
+  const step = (by: 1 | -1) => {
+    if (!ids.length) return null;
+    const at = ids.indexOf(currentId() ?? "");
+    return ids[at === -1 ? 0 : Math.min(ids.length - 1, Math.max(0, at + by))]!;
+  };
+  const move = (by: 1 | -1) => {
+    const id = step(by);
+    if (!id) return;
+    focusId(id);
+    if (workspace?.split && activeId && id !== activeId) router.replace(ticketHref(id), { scroll: false });
+  };
+  const focusRow = (index: number) => {
+    const links = rowLinks();
+    links[index]?.focus();
+    links[index]?.scrollIntoView({ block: "nearest" });
+  };
+
+  // Selection: x toggles a row, shift extends from the last one toggled, the bar acts on them all.
+  const can = useCan();
+  const bulkAllowed = can("assign") || can("status") || can("spam");
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const anchor = useRef<string | null>(null);
+  const view = `${status}|${assignee}|${page}|${search}|${outreach}|${filters.topic}|${filters.channel}|${filters.customer}`;
+  useEffect(() => {
+    setSelected(new Set());
+    anchor.current = null;
+  }, [view]);
+  const toggle = (id: string, extend = false) => {
+    if (!bulkAllowed) return;
+    setSelected((current) => {
+      const next = new Set(current);
+      const from = extend && anchor.current ? ids.indexOf(anchor.current) : -1;
+      const to = ids.indexOf(id);
+      if (from !== -1 && to !== -1) {
+        for (const each of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(each);
+      } else if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    anchor.current = id;
+  };
+  const extend = (by: 1 | -1) => {
+    const here = currentId() ?? ids[0];
+    const there = step(by);
+    if (!here || !there || !bulkAllowed) return;
+    setSelected((current) => new Set([...current, here, there]));
+    anchor.current ??= here;
+    focusId(there);
+  };
+  const selectAll = () => bulkAllowed && setSelected(new Set(ids));
+
   useShortcuts({
-    j: () => focusRow(Infinity),
-    k: () => focusRow(-Infinity),
-    ArrowDown: () => focusRow(Infinity),
-    ArrowUp: () => focusRow(-Infinity),
+    j: () => move(1),
+    k: () => move(-1),
+    ArrowDown: () => move(1),
+    ArrowUp: () => move(-1),
+    J: () => extend(1),
+    K: () => extend(-1),
+    x: () => {
+      const id = currentId();
+      if (id) toggle(id);
+    },
+    Escape: selected.size ? () => setSelected(new Set()) : null,
     "/": () => searchBox.current?.focus(),
     "?": () => setHelp(true),
   });
+  // The ticket open next to the list stays in view as J and K move through it.
+  useEffect(() => {
+    if (!activeId) return;
+    rows.current?.querySelector(`[data-ticket-row="${CSS.escape(activeId)}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [activeId, Boolean(items?.length)]);
   // Back from a ticket, the row you opened has focus again, so j and k carry on from there.
   useEffect(() => {
     if (!items?.length) return;
@@ -153,7 +230,7 @@ export function SupportInbox() {
     } catch {
       // No storage: start from the top.
     }
-    if (!last) return;
+    if (!last || activeId) return;
     const row = rows.current?.querySelector<HTMLAnchorElement>(`[data-ticket-row="${CSS.escape(last)}"]`);
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "nearest" });
@@ -183,11 +260,30 @@ export function SupportInbox() {
         </div>
       )}
       <div className="flex flex-col gap-3 @3xl:flex-row @3xl:items-end @3xl:justify-between">
-        {/* On a phone the tabs scroll sideways, and the one you're on is brought into view. */}
-        <div ref={strip} className="-mx-1 flex min-w-0 max-w-full gap-0.5 overflow-x-auto px-1 [scrollbar-width:none]">
+        {/* In a narrow column the views are one menu; wider, they're a row of tabs. */}
+        <Select value={current} onValueChange={(value) => value && setParams({ status: value === "open" ? null : String(value) })}>
+          <SelectTrigger size="sm" className="h-8 w-full font-medium data-[size=sm]:h-8 @lg:hidden" aria-label={t("inbox.view")}>
+            <SelectValue>
+              <span className="flex items-center gap-2">
+                {current === "outreach" || current === "all" ? null : <StatusIcon status={current} />}
+                {t(`status.${current}`)}
+                {tabCount(current) ? <span className="text-xs text-muted-foreground tabular-nums">{tabCount(current)}</span> : null}
+              </span>
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {tabs.map((tab) => (
+              <SelectItem key={tab} value={tab}>
+                {tab === "outreach" || tab === "all" ? null : <StatusIcon status={tab} />}
+                {t(`status.${tab}`)}
+                {tabCount(tab) ? <span className="ms-auto ps-3 text-xs text-muted-foreground tabular-nums">{tabCount(tab)}</span> : null}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <div ref={strip} className="-mx-1 hidden min-w-0 max-w-full gap-0.5 overflow-x-auto px-1 [scrollbar-width:none] @lg:flex">
           {tabs.map((tab) => {
-            const count =
-              tab === "outreach" ? proposals.data?.length : !filtered && tab !== "solved" && tab !== "all" ? counts.data?.[tab] : undefined;
+            const count = tabCount(tab);
             return (
               <button
                 key={tab}
@@ -200,7 +296,6 @@ export function SupportInbox() {
                 )}
               >
                 {t(`status.${tab}`)}
-                {/* The counts are the whole inbox's, so they'd mislead next to a filtered list. */}
                 {count ? <span className="text-xs tabular-nums text-muted-foreground">{count}</span> : null}
               </button>
             );
@@ -287,9 +382,28 @@ export function SupportInbox() {
               ))}
             </div>
           ) : items?.length ? (
-            <ul ref={rows} className={cn("divide-y transition-opacity", list.isPlaceholderData && "opacity-60")}>
+            <ul
+              ref={rows}
+              className={cn("divide-y transition-opacity", list.isPlaceholderData && "opacity-60")}
+              onKeyDown={(e) => {
+                if (e.key.toLowerCase() === "a" && (e.metaKey || e.ctrlKey) && bulkAllowed) {
+                  e.preventDefault();
+                  selectAll();
+                }
+              }}
+            >
               {items.map((ticket) => (
-                <TicketRow key={ticket.id} ticket={ticket} status={ticket.status} agents={agents.data ?? []} timeColumn={timeColumn} />
+                <TicketRow
+                  key={ticket.id}
+                  ticket={ticket}
+                  status={ticket.status}
+                  agents={agents.data ?? []}
+                  timeColumn={timeColumn}
+                  active={ticket.id === activeId}
+                  selected={selected.has(ticket.id)}
+                  selecting={selected.size > 0}
+                  onToggle={bulkAllowed ? (extendRange) => toggle(ticket.id, extendRange) : undefined}
+                />
               ))}
             </ul>
           ) : (
@@ -301,6 +415,16 @@ export function SupportInbox() {
             />
           )}
         </div>
+      )}
+
+      {!outreach && selected.size > 0 && (
+        <BulkBar
+          ids={[...selected]}
+          total={ids.length}
+          onSelectAll={selectAll}
+          onClear={() => setSelected(new Set())}
+          onDone={(failed) => setSelected(new Set(failed))}
+        />
       )}
 
       {!outreach && (
@@ -319,6 +443,7 @@ export function SupportInbox() {
           )}
         </div>
       )}
+      {!workspace && <SupportCommandMenu />}
       <ShortcutsDialog
         open={help}
         onOpenChange={setHelp}
@@ -326,12 +451,26 @@ export function SupportInbox() {
           {
             title: t("shortcuts.inbox"),
             shortcuts: [
-              { keys: ["J", "K"], label: t("shortcuts.move") },
+              { keys: ["J", "K"], label: t(workspace?.split ? "shortcuts.moveOpen" : "shortcuts.move") },
               { keys: ["\u21b5"], label: t("shortcuts.open") },
               { keys: ["/"], label: t("shortcuts.search") },
+              commandShortcut(t, mod),
               { keys: ["?"], label: t("shortcuts.help") },
             ],
           },
+          ...(bulkAllowed
+            ? [
+                {
+                  title: t("shortcuts.selection"),
+                  shortcuts: [
+                    { keys: ["X"], label: t("shortcuts.select") },
+                    { keys: ["\u21e7", "J"], label: t("shortcuts.extend") },
+                    { keys: [mod, "A"], label: t("shortcuts.selectAll") },
+                    { keys: ["Esc"], label: t("shortcuts.clearSelection") },
+                  ],
+                },
+              ]
+            : []),
           { title: t("shortcuts.ticket"), shortcuts: TICKET_SHORTCUTS(t) },
         ]}
       />
@@ -342,16 +481,159 @@ export function SupportInbox() {
 /** Set when a row is opened, read when the inbox comes back. */
 const LAST_OPENED = "tendkit:inbox:last";
 
+/** Acts on the selected tickets one by one with the client's own methods, so each change is checked and recorded as usual. */
+function BulkBar({
+  ids,
+  total,
+  onSelectAll,
+  onClear,
+  onDone,
+}: {
+  ids: string[];
+  total: number;
+  onSelectAll: () => void;
+  onClear: () => void;
+  /** With the ids that couldn't be changed, which stay selected. */
+  onDone: (failed: string[]) => void;
+}) {
+  const { client, t, viewerId } = useSupport();
+  const can = useCan();
+  const queryClient = useQueryClient();
+  const agents = useQuery({ queryKey: ["support", "agents"], queryFn: () => client.listAgents(), staleTime: 5 * 60_000 });
+  const [menu, setMenu] = useState<"assign" | "status" | null>(null);
+  const [failed, setFailed] = useState(0);
+  const run = useMutation({
+    mutationFn: async (change: { assigneeId: string | null } | { status: TicketStatus }) => {
+      const results = await Promise.allSettled(
+        ids.map((ticketId) => ("status" in change ? client.setStatus({ ticketId, status: change.status }) : client.assign({ ticketId, assigneeId: change.assigneeId })))
+      );
+      return ids.filter((_, i) => results[i]!.status === "rejected");
+    },
+    onSuccess: (left) => {
+      setFailed(left.length);
+      onDone(left);
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["support", "tickets"] });
+      queryClient.invalidateQueries({ queryKey: ["support", "counts"] });
+      queryClient.invalidateQueries({ queryKey: ["support", "ticket"] });
+    },
+  });
+  const pick = (change: { assigneeId: string | null } | { status: TicketStatus }) => {
+    setMenu(null);
+    run.mutate(change);
+  };
+  const button = "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-sm font-medium transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50 data-[popup-open]:bg-muted data-[state=open]:bg-muted";
+
+  return (
+    <div className="pointer-events-none sticky bottom-4 z-20 flex justify-center">
+      <div
+        role="toolbar"
+        aria-label={t("inbox.bulk.label")}
+        className="pointer-events-auto flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2 motion-safe:duration-200"
+      >
+        <span className="flex items-center gap-2 ps-2 pe-1 text-sm font-medium tabular-nums" role="status">
+          {run.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
+          {t("inbox.bulk.selected", { count: ids.length })}
+        </span>
+        {ids.length < total && (
+          <button type="button" className={cn(button, "hidden text-muted-foreground @lg:inline-flex")} onClick={onSelectAll}>
+            {t("inbox.bulk.selectAll", { count: total })}
+          </button>
+        )}
+        <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />
+        {can("assign") && (
+          <DropdownMenu open={menu === "assign"} onOpenChange={(open) => setMenu(open ? "assign" : null)}>
+            <DropdownMenuTrigger className={button} disabled={run.isPending}>
+              {t("inbox.bulk.assign")}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="center" side="top" className="max-h-72 w-auto min-w-44 overflow-y-auto">
+              <DropdownMenuItem onClick={() => pick({ assigneeId: viewerId })}>{t("ticket.assignToMe")}</DropdownMenuItem>
+              {agents.data
+                ?.filter((agent) => agent.id !== viewerId)
+                .map((agent) => (
+                  <DropdownMenuItem key={agent.id} onClick={() => pick({ assigneeId: agent.id })}>
+                    <AgentAvatar name={agent.name} className="size-4 text-[8px]" />
+                    {agent.name}
+                  </DropdownMenuItem>
+                ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => pick({ assigneeId: null })}>
+                <Minus className="size-4" />
+                {t("inbox.unassigned")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        {can("status") && (
+          <DropdownMenu open={menu === "status"} onOpenChange={(open) => setMenu(open ? "status" : null)}>
+            <DropdownMenuTrigger className={button} disabled={run.isPending}>
+              {t("inbox.bulk.status")}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="center" side="top" className="w-auto min-w-44">
+              {(["open", "waiting", "solved"] as const).map((value) => (
+                <DropdownMenuItem key={value} onClick={() => pick({ status: value })}>
+                  <StatusIcon status={value} />
+                  {t(`status.${value}`)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        {can("status") && (
+          <button type="button" className={button} disabled={run.isPending} onClick={() => pick({ status: "solved" })} aria-label={t("inbox.bulk.solve")} title={t("inbox.bulk.solve")}>
+            <StatusIcon status="solved" />
+            <span className="hidden @lg:inline">{t("inbox.bulk.solve")}</span>
+          </button>
+        )}
+        {can("spam") && (
+          <button
+            type="button"
+            className={cn(button, "text-destructive hover:bg-destructive/10")}
+            disabled={run.isPending}
+            onClick={() => pick({ status: "spam" })}
+            aria-label={t("inbox.bulk.spam")}
+            title={t("inbox.bulk.spam")}
+          >
+            <Ban className="size-3.5" aria-hidden />
+            <span className="hidden @lg:inline">{t("inbox.bulk.spam")}</span>
+          </button>
+        )}
+        <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />
+        <button type="button" className={cn(button, "px-1.5 text-muted-foreground")} onClick={onClear} aria-label={t("inbox.bulk.clear")} title={`${t("inbox.bulk.clear")} (Esc)`}>
+          <X className="size-4" />
+        </button>
+        {failed > 0 && (
+          <p role="alert" className="basis-full px-2 pb-1 text-xs text-destructive">
+            {t("inbox.bulk.failed", { count: failed })}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function TicketRow({
   ticket,
   status,
   agents,
   timeColumn,
+  active = false,
+  selected = false,
+  selecting = false,
+  onToggle,
 }: {
   ticket: TicketListItem;
   status: TicketStatus;
   agents: { id: string; name: string }[];
   timeColumn: string;
+  /** Open next to the list. */
+  active?: boolean;
+  selected?: boolean;
+  /** Some row is selected, so every row shows its checkbox. */
+  selecting?: boolean;
+  /** Present when the agent may act on several tickets at once. */
+  onToggle?: (extend: boolean) => void;
 }) {
   const { t, locale, ticketHref, responseTargetMinutes, viewerId } = useSupport();
   const who = contactLabel(ticket.contact);
@@ -369,10 +651,11 @@ function TicketRow({
   const when = status === "open" && ticket.waitingSince ? formatDuration(ticket.waitingSince, locale) : formatWhen(ticket.lastMessageAt, locale);
 
   return (
-    <li>
+    <li className="group/row relative">
       <Link
         href={ticketHref(ticket.id)}
         data-ticket-row={ticket.id}
+        aria-current={active ? "page" : undefined}
         onClick={() => {
           try {
             sessionStorage.setItem(LAST_OPENED, ticket.id);
@@ -383,13 +666,22 @@ function TicketRow({
         className={cn(
           "group relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-3 py-2.5 outline-none",
           "transition-colors duration-150 hover:bg-muted/50 focus-visible:bg-muted/70",
-          // The focused row is marked by a line at its leading edge, inside the list's frame.
+          selected && "bg-primary/[0.06] hover:bg-primary/10",
+          active && "bg-muted",
+          // The focused row, and the one open next to the list, are marked by a line at the leading edge.
           "before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-primary before:opacity-0 before:transition-opacity focus-visible:before:opacity-100",
+          active && "before:opacity-100",
           "@3xl:h-11 @3xl:grid-cols-[1.25rem_minmax(0,12rem)_minmax(0,1fr)_7rem_4.5rem] @3xl:py-0"
         )}
       >
         <span className="row-span-2 flex items-center justify-center self-start pt-1.5 @3xl:row-span-1 @3xl:self-center @3xl:pt-0">
-          {ticket.unread && <span className="size-2 rounded-full bg-primary" role="img" aria-label={t("inbox.unread")} />}
+          {ticket.unread && (
+            <span
+              className={cn("size-2 rounded-full bg-primary transition-opacity", onToggle && (selecting ? "opacity-0" : "group-focus-within/row:opacity-0 group-hover/row:opacity-0"))}
+              role="img"
+              aria-label={t("inbox.unread")}
+            />
+          )}
         </span>
         <div className="flex min-w-0 items-center gap-2">
           <bdi className={cn("max-w-full shrink-0 truncate text-sm", ticket.unread ? "font-semibold" : "font-medium")}>{ticket.customer?.name ?? who}</bdi>
@@ -406,10 +698,10 @@ function TicketRow({
             {/* What the customer needs, when AI has read their message; else the message itself. */}
             {preview && (
               <span className="text-muted-foreground">
-                <span className="mx-1.5 hidden @lg:inline" aria-hidden>
+                <span className="mx-1.5" aria-hidden>
                   ·
                 </span>
-                <span className="block truncate @lg:inline">
+                <span>
                   {!summary && previewAuthor && <span className="text-foreground/70">{previewAuthor}: </span>}
                   {preview}
                 </span>
@@ -453,6 +745,30 @@ function TicketRow({
           {when}
         </div>
       </Link>
+      {/* Outside the link, so it can be its own control. Shows on hover and focus, and on every row once one is selected. */}
+      {onToggle && (
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={selected}
+          aria-label={t("inbox.select", { subject: ticket.subject || t("inbox.noSubject") })}
+          tabIndex={-1}
+          onClick={(e) => onToggle(e.shiftKey)}
+          className={cn(
+            "absolute start-3 top-3 grid size-5 place-items-center rounded-sm outline-none transition-opacity @3xl:top-1/2 @3xl:-translate-y-1/2",
+            selecting || selected ? "opacity-100" : "opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100"
+          )}
+        >
+          <span
+            className={cn(
+              "grid size-4 place-items-center rounded-[4px] border shadow-xs transition-colors",
+              selected ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background"
+            )}
+          >
+            {selected && <Check className="size-3" strokeWidth={3} aria-hidden />}
+          </span>
+        </button>
+      )}
     </li>
   );
 }

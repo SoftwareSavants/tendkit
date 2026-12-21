@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUp, Building2, Check, Inbox, Mail, MessageCircle, Pause, Play, Reply, Smartphone, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { UrgencyIcon } from "@/registry/support-ui/ai";
+import { StatusIcon } from "@/registry/support-ui/parts";
 
 /*
  * The hero: one ticket's whole life in about twenty seconds. Emma's email lands in the inbox next
@@ -348,24 +350,19 @@ function InboxPane({ s }: { s: State }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-[13px] font-semibold">{row.account}</span>
-                    <span className={cn("shrink-0 text-xs tabular-nums", row.wait === "3 hr" ? "font-medium text-amber-600 dark:text-amber-400" : "text-muted-foreground")}>
+                    <span className={cn("shrink-0 text-xs tabular-nums", row.wait === "3 hr" ? "font-medium text-destructive" : "text-muted-foreground")}>
                       {isNew ? <NewWait s={s} /> : row.wait}
                     </span>
                   </div>
                   <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Icon className="size-3 shrink-0" />
-                    <span className="truncate">{row.subject}</span>
+                    {/* Urgency as the inbox shows it: signal bars, a filled mark when urgent. */}
                     {row.urgency && (
-                      <span
-                        className={cn(
-                          "ms-auto shrink-0 rounded border px-1 text-[10px] leading-4 font-medium transition-opacity duration-500",
-                          row.urgency === "Urgent" ? "border-red-500/30 text-red-600 dark:text-red-400" : "border-amber-500/30 text-amber-700 dark:text-amber-400",
-                          isNew && !s.triaged && "opacity-0"
-                        )}
-                      >
-                        {row.urgency}
+                      <span role="img" aria-label={row.urgency} title={row.urgency} className={cn("inline-flex shrink-0 transition-opacity duration-500", isNew && !s.triaged && "opacity-0")}>
+                        <UrgencyIcon urgency={row.urgency === "Urgent" ? "urgent" : "high"} className="size-3" />
                       </span>
                     )}
+                    <span className="truncate font-medium text-foreground/90">{row.subject}</span>
+                    <Icon className="ms-auto size-3 shrink-0" />
                   </p>
                 </div>
               </div>
@@ -408,8 +405,11 @@ function TicketPane({ s }: { s: State }) {
             <StatusBadge status={s.status} />
           </div>
           <div className={cn("mt-2 flex items-center gap-1.5 text-[11px] transition-[opacity,transform] duration-500", s.triaged ? "opacity-100" : "translate-y-1 opacity-0")}>
-            <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 leading-5 whitespace-nowrap text-amber-700 dark:text-amber-300">Urgency: High</span>
-            <span className="rounded border px-1.5 leading-5 whitespace-nowrap">Topic: Payouts</span>
+            <span className="inline-flex items-center gap-1 rounded-md border px-1.5 leading-5 whitespace-nowrap">
+              <UrgencyIcon urgency="high" className="size-3" />
+              High
+            </span>
+            <span className="rounded-md border px-1.5 leading-5 whitespace-nowrap text-muted-foreground"># Payouts</span>
             <span className="truncate text-muted-foreground max-lg:hidden">Last week&apos;s payout hasn&apos;t reached their bank</span>
           </div>
         </header>
@@ -556,7 +556,7 @@ function AlertMail({ s }: { s: State }) {
             </span>
           </div>
           <p className={cn("absolute inset-0 flex items-center gap-1.5 text-xs font-medium transition-opacity duration-300", !s.sent && "opacity-0")}>
-            <span className="grid size-4 place-items-center rounded-full bg-emerald-600 text-white">
+            <span className="grid size-4 place-items-center rounded-full bg-primary text-primary-foreground">
               <Check className="size-2.5" strokeWidth={3} />
             </span>
             Sent to Emma, from the ticket&apos;s address
@@ -568,22 +568,23 @@ function AlertMail({ s }: { s: State }) {
 }
 
 function StatusBadge({ status }: { status: Status }) {
-  const all: [Status, string, string][] = [
-    ["open", "Open", "bg-primary text-primary-foreground"],
-    ["waiting", "Waiting on customer", "bg-secondary text-secondary-foreground border"],
-    ["solved", "Solved", "border border-emerald-600/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"],
+  // Status as the ticket shows it: an outlined pill with the status's own icon.
+  const all: [Status, string][] = [
+    ["open", "Open"],
+    ["waiting", "Waiting on customer"],
+    ["solved", "Solved"],
   ];
   return (
     <span className="inline-grid shrink-0 justify-items-end">
-      {all.map(([id, label, cls]) => (
+      {all.map(([id, label]) => (
         <span
           key={id}
           className={cn(
-            "col-start-1 row-start-1 rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-[opacity,transform] duration-500",
-            cls,
+            "col-start-1 row-start-1 inline-flex items-center gap-1.5 rounded-md border bg-background px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-[opacity,transform] duration-500",
             status === id ? "scale-100 opacity-100" : "scale-95 opacity-0"
           )}
         >
+          <StatusIcon status={id} className="size-3" />
           {label}
         </span>
       ))}

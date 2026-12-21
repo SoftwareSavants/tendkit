@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import DOMPurify from "dompurify";
 import { Paperclip } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -70,6 +70,36 @@ export function UnknownSenderBadge() {
     </span>
   );
 }
+
+/** Set by `SupportWorkspace` around the list and the open ticket. */
+export type WorkspaceState = {
+  /** The list and the ticket are side by side. */
+  split: boolean;
+  /** The ticket open next to the list, if any. */
+  ticketId: string | null;
+};
+
+export const WorkspaceContext = createContext<WorkspaceState | null>(null);
+
+/** The workspace around this screen, or null when it stands on its own. */
+export function useWorkspace() {
+  return useContext(WorkspaceContext);
+}
+
+/** `href` with some query parameters set (a value) or removed (null). Works with relative URLs. */
+export function withParams(href: string, params: Record<string, string | null | undefined>) {
+  const url = new URL(href, "http://x");
+  for (const [key, value] of Object.entries(params)) {
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+  }
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/** Asks the ticket's reply box to open in a mode, from a command or a button elsewhere on the page. */
+export const COMPOSE_EVENT = "tendkit:compose";
+/** Opens the command menu from a button. */
+export const COMMAND_EVENT = "tendkit:command";
 
 /** A key, as shown next to what it does. */
 export function Kbd({ children, className }: { children: ReactNode; className?: string }) {
@@ -164,6 +194,9 @@ export const TICKET_SHORTCUTS = (t: (key: string) => string): Shortcut[] => [
   { keys: ["K"], label: t("shortcuts.previous") },
   { keys: ["U"], label: t("shortcuts.back") },
 ];
+
+/** The command menu's own line in the "?" sheet. */
+export const commandShortcut = (t: (key: string) => string, mod: string): Shortcut => ({ keys: [mod, "K"], label: t("command.open") });
 
 /** "? Shortcuts" under a screen, for people who don't know to press it. */
 export function ShortcutsHint({ onClick }: { onClick: () => void }) {

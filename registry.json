@@ -589,7 +589,8 @@
         "dialog",
         "dropdown-menu",
         "skeleton",
-        "switch"
+        "switch",
+        "command"
       ],
       "files": [
         {
@@ -716,6 +717,16 @@
           "path": "registry/support-ui/support-ask.tsx",
           "type": "registry:file",
           "target": "components/support/support-ask.tsx"
+        },
+        {
+          "path": "registry/support-ui/support-workspace.tsx",
+          "type": "registry:file",
+          "target": "components/support/support-workspace.tsx"
+        },
+        {
+          "path": "registry/support-ui/support-command.tsx",
+          "type": "registry:file",
+          "target": "components/support/support-command.tsx"
         }
       ]
     },

@@ -36,13 +36,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
 // app/admin/support/page.tsx
 export default function Page() {
-  return <SupportInbox />;
+  return <SupportWorkspace />;
 }
 
 // app/admin/support/[id]/page.tsx
 export default function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  return <SupportTicket ticketId={id} />;
+  return <SupportWorkspace ticketId={id} />;
 }`;
 
 export default function Screens() {
@@ -83,6 +83,15 @@ export default function Screens() {
 
       <H2 id="mount-the-screens">Mount the screens</H2>
       <Code title="app/admin/support" lang="tsx" code={PAGES} />
+      <p>
+        <code>SupportWorkspace</code> puts the list and the open ticket side by side once it is at least{" "}
+        <code>minSplitWidth</code> wide (960 pixels by default, measured on the workspace, not the window), so{" "}
+        <kbd>J</kbd> and <kbd>K</kbd> flip the open ticket without leaving the list. Narrower, it shows one at a time,
+        as the list and ticket pages always have. Pass <code>stickyTop</code> (the height of your app&apos;s header) and{" "}
+        <code>listHeight</code> if the list column should stop short of the window. To keep the list and the ticket on
+        separate pages, render <code>SupportInbox</code> and <code>SupportTicket</code> instead; both still work on
+        their own.
+      </p>
 
       <H2 id="provider-props">Provider props</H2>
       <Props
@@ -111,6 +120,14 @@ export default function Screens() {
         back to the inbox. <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd> sends, <kbd>Esc</kbd> leaves the reply box, and{" "}
         <kbd>?</kbd> lists them all. Nothing fires inside a text field, a menu or a dialog, or with a modifier held, so the
         keys don&apos;t collide with your app&apos;s own shortcuts.
+      </p>
+      <p>
+        <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>K</kbd> opens the command menu: search tickets, go to a view, and act on the
+        open ticket (reply, note, status, assign, spam, the customer&apos;s other tickets). It lists only what the
+        agent&apos;s role allows. In the inbox, <kbd>X</kbd> selects a ticket, <kbd>Shift</kbd> + <kbd>J</kbd>/<kbd>K</kbd>{" "}
+        or a shift-click extends the selection, <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>A</kbd> selects the page and{" "}
+        <kbd>Esc</kbd> clears it. The bar that appears assigns, sets the status, solves or marks spam for all of them,
+        one ticket at a time through the client, so each change is checked and recorded as if made by hand.
       </p>
 
       <H2 id="writing-first">Writing first</H2>

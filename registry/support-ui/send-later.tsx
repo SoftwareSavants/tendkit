@@ -219,17 +219,19 @@ function ScheduledReplyCard({ ticketId, reply, agents }: { ticketId: string; rep
   const sendAt = new Date(reply.sendAt);
 
   return (
-    <article className="rounded-lg border border-dashed border-primary/30 p-4">
+    // A queued message: the same card as a sent one, behind a dashed edge, with when it goes out as its banner.
+    <article className="overflow-hidden rounded-lg border border-dashed border-primary/40 bg-card">
+      <p className="flex items-center gap-1.5 border-b border-dashed border-primary/30 bg-primary/[0.04] px-4 py-1.5 text-xs font-medium text-primary tabular-nums">
+        {sending ? <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden /> : <Clock className="size-3.5" aria-hidden />}
+        {/* The full date and the time zone on hover: the label is short. */}
+        <time dateTime={sendAt.toISOString()} title={`${formatTimestamp(sendAt, locale)} (${localTimeZone()})`}>
+          {sending ? t("sendLater.sending") : t("sendLater.scheduledFor", { when: formatSendAt(sendAt, locale) })}
+        </time>
+      </p>
+      <div className="p-4">
       <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
         <AgentAvatar name={name} />
         <bdi className="text-sm font-medium text-foreground">{reply.authorId === viewerId ? t("inbox.you") : name}</bdi>
-        <span className="ms-auto inline-flex items-center gap-1 tabular-nums">
-          <Clock className="size-3.5" />
-          {/* The full date and the time zone on hover: the label is short. */}
-          <time dateTime={sendAt.toISOString()} title={`${formatTimestamp(sendAt, locale)} (${localTimeZone()})`}>
-            {sending ? t("sendLater.sending") : t("sendLater.scheduledFor", { when: formatSendAt(sendAt, locale) })}
-          </time>
-        </span>
       </header>
       <MessageText text={reply.text} />
       {reply.attachments.length > 0 && (
@@ -274,6 +276,7 @@ function ScheduledReplyCard({ ticketId, reply, agents }: { ticketId: string; rep
           {error && <span className="text-destructive">{error instanceof Error && error.message ? error.message : t("errors.send")}</span>}
         </footer>
       )}
+      </div>
       {client.editScheduledReply && (
         <SendAtDialog
           open={editing}

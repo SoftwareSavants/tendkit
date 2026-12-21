@@ -256,7 +256,7 @@ export function AutopilotDemo() {
     ["As drafted", 22, "bg-foreground"],
     ["Lightly edited", 6, "bg-foreground/55"],
     ["Rewritten", 1, "bg-foreground/25"],
-    ["Discarded", 1, "bg-amber-500/70"],
+    ["Discarded", 1, "bg-destructive/70"],
   ];
   return (
     <Panel className="divide-y">
@@ -266,7 +266,7 @@ export function AutopilotDemo() {
           <span
             className={cn(
               "rounded-full px-2 py-0.5 text-[11px] font-medium",
-              stage === "on" ? "bg-primary text-primary-foreground" : "border border-emerald-600/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+              stage === "on" ? "bg-primary text-primary-foreground" : "border bg-background text-foreground"
             )}
           >
             {stage === "on" ? "On" : "Ready"}
@@ -434,15 +434,15 @@ export function SpikeDemo() {
       {HOURS.map((n, i) => (
         <span
           key={i}
-          className={cn("hl-grow-y flex-1 rounded-t-[3px]", i === HOURS.length - 1 ? "bg-amber-500" : "bg-foreground/15")}
+          className={cn("hl-grow-y flex-1 rounded-t-[3px]", i === HOURS.length - 1 ? "bg-destructive" : "bg-foreground/15")}
           style={{ height: `${Math.max(6, (n / max) * 100)}%`, ["--i" as string]: i }}
         />
       ))}
     </div>
-    <div className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/[0.07] px-4 py-3">
-      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+    <div className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/[0.04] px-4 py-3">
+      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
       <div className="min-w-0 text-[13px]">
-        <p className="font-medium">Likely incident: Payouts</p>
+        <p className="font-medium text-destructive">Likely incident: Payouts</p>
         <p className="mt-0.5 text-muted-foreground">6 customers have raised this since 08:11. Usual for this time of day: 1.4 tickets.</p>
         <p className="mt-2 text-xs font-medium underline underline-offset-2">Message customers</p>
       </div>

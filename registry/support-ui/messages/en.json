@@ -52,6 +52,19 @@
       "spam": "Senders you mark as spam are kept out of the inbox.",
       "search": "Try a name, an email address or another word.",
       "all": "Clear the filters to see every ticket."
+    },
+    "view": "View",
+    "select": "Select {subject}",
+    "bulk": {
+      "label": "Selected tickets",
+      "selected": "{count} selected",
+      "selectAll": "Select all {count}",
+      "assign": "Assign",
+      "status": "Status",
+      "solve": "Solve",
+      "spam": "Spam",
+      "clear": "Clear selection",
+      "failed": "Some tickets couldn't be changed ({count}). They're still selected."
     }
   },
   "ticket": {
@@ -101,7 +114,8 @@
     },
     "account": "Account",
     "message": "Message",
-    "conversation": "Conversation"
+    "conversation": "Conversation",
+    "close": "Close"
   },
   "composer": {
     "reply": "Reply",
@@ -901,6 +915,42 @@
     "writeNote": "Write an internal note",
     "solve": "Mark solved",
     "send": "Send",
-    "leave": "Leave the reply box"
+    "leave": "Leave the reply box",
+    "moveOpen": "Open the next or previous ticket",
+    "selection": "Selection",
+    "select": "Select or deselect a ticket",
+    "extend": "Extend the selection",
+    "selectAll": "Select every ticket on the page",
+    "clearSelection": "Clear the selection",
+    "close": "Close the ticket"
+  },
+  "command": {
+    "open": "Command menu",
+    "title": "Command menu",
+    "description": "Search tickets, go to a view, or act on the open ticket.",
+    "placeholder": "Search tickets or type a command…",
+    "placeholderTicket": "Act on #{number}, search tickets or type a command…",
+    "assignPlaceholder": "Assign to…",
+    "empty": "Nothing matches.",
+    "thisTicket": "Ticket #{number}",
+    "tickets": "Tickets",
+    "searchAll": "Search all tickets for “{query}”",
+    "goTo": "Go to",
+    "go": "Go to",
+    "aiSettings": "AI settings",
+    "assignMe": "Assign to me",
+    "assignOther": "Assign to…",
+    "assignTo": "Assign to",
+    "unassign": "Unassign",
+    "customerTickets": "All tickets from {name}",
+    "status": {
+      "open": "Reopen",
+      "waiting": "Set to waiting on customer",
+      "solved": "Mark solved"
+    }
+  },
+  "workspace": {
+    "emptyTitle": "No ticket open",
+    "emptyBody": "Pick one from the list, or use the keyboard."
   }
 }

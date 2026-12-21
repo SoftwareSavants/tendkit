@@ -69,9 +69,9 @@ export function SupportInsights() {
   const data = stats.data;
 
   return (
-    <div className="space-y-8">
+    <div className="@container space-y-10">
       <div className="flex justify-end">
-        <div role="group" aria-label={t("insights.period.label")} className="inline-flex rounded-lg border bg-card p-0.5">
+        <div role="group" aria-label={t("insights.period.label")} className="inline-flex h-8 items-center rounded-md bg-muted p-0.5">
           {PERIODS.map((option) => (
             <button
               key={option}
@@ -79,8 +79,8 @@ export function SupportInsights() {
               aria-pressed={option === days}
               onClick={() => setDays(option)}
               className={cn(
-                "rounded-md px-3 py-1 text-sm font-medium transition-colors",
-                option === days ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+                "inline-flex h-7 items-center rounded-[calc(var(--radius)-4px)] px-3 text-sm font-medium transition-[color,background-color,box-shadow] focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
+                option === days ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
               )}
             >
               {t("insights.period.days", { days: option })}
@@ -105,16 +105,26 @@ export function SupportInsights() {
           />
         </div>
       ) : !data ? (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {Array.from({ length: 8 }, (_, i) => (
-            <Skeleton key={i} className="h-28 rounded-lg" />
+        <div className="space-y-8" aria-busy>
+          {[0, 1].map((section) => (
+            <div key={section} className="space-y-3">
+              <Skeleton className="h-4 w-24" />
+              <div className="grid grid-cols-2 overflow-hidden rounded-lg border bg-card @3xl:grid-cols-4">
+                {Array.from({ length: 4 }, (_, i) => (
+                  <div key={i} className="-ms-px -mt-px space-y-2 border-s border-t p-4">
+                    <Skeleton className="h-3.5 w-28" />
+                    <Skeleton className="h-7 w-20" />
+                  </div>
+                ))}
+              </div>
+            </div>
           ))}
         </div>
       ) : (
-        <div className={cn("space-y-8 transition-opacity", stats.isPlaceholderData && "opacity-60")}>
+        <div className={cn("space-y-10 transition-opacity", stats.isPlaceholderData && "opacity-60")}>
           <Speed data={data} days={days} />
           <Volume data={data} days={days} from={period.from} />
-          <div className="grid gap-8 lg:grid-cols-2">
+          <div className="grid gap-10 @3xl:grid-cols-2">
             <Team data={data} days={days} />
             <Customers data={data} days={days} from={period.from} />
           </div>
@@ -122,11 +132,11 @@ export function SupportInsights() {
       )}
 
       {ai.data && (
-        <div className={cn("space-y-8 transition-opacity", ai.isPlaceholderData && "opacity-60")}>
+        <div className={cn("space-y-10 transition-opacity", ai.isPlaceholderData && "opacity-60")}>
           <Topics data={ai.data} days={days} from={period.from} />
           <AiShare data={ai.data} days={days} />
           <SelfServe data={ai.data} days={days} />
-          <div className="grid gap-8 lg:grid-cols-2">
+          <div className="grid gap-10 @3xl:grid-cols-2">
             <GapList data={ai.data} />
             <SpikeHistory data={ai.data} />
           </div>
@@ -141,10 +151,10 @@ export function SupportInsights() {
 
 function Section({ title, help, children }: { title: string; help?: string; children: ReactNode }) {
   return (
-    <section className="space-y-3">
-      <div className="space-y-0.5">
-        <h2 className="text-sm font-medium">{title}</h2>
-        {help && <p className="text-sm text-muted-foreground">{help}</p>}
+    <section className="space-y-4">
+      <div className="space-y-1">
+        <h2 className="text-base font-semibold tracking-tight">{title}</h2>
+        {help && <p className="max-w-prose text-sm text-muted-foreground">{help}</p>}
       </div>
       {children}
     </section>
@@ -188,9 +198,10 @@ function Delta({ now, before, days, better, format }: { now: number | null; befo
 
 function Tile({ label, value, delta, children }: { label: string; value: ReactNode; delta?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="min-w-0 space-y-1 rounded-lg border bg-card p-3 sm:p-4">
-      <p className="text-sm text-muted-foreground">{label}</p>
-      <p className="flex flex-wrap items-baseline gap-x-2 text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">
+    // Cells draw their top and leading edges; the frame clips the outer ones, so the strip reads as one table.
+    <div className="-ms-px -mt-px min-w-0 space-y-1.5 border-s border-t p-4">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      <p className="flex flex-wrap items-baseline gap-x-2 text-2xl font-semibold tracking-tight tabular-nums">
         {value}
         {delta}
       </p>
@@ -239,7 +250,7 @@ function Speed({ data, days }: { data: SupportStats; days: Days }) {
   const oneReply = (totals: typeof now) => (totals.answered ? totals.oneReply / totals.answered : null);
   return (
     <Section title={t("insights.speed.heading")}>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 overflow-hidden rounded-lg border bg-card @3xl:grid-cols-4">
         <Tile label={t("insights.speed.firstReply")} value={time(now.firstReply, before.firstReply)}>
           {now.firstReply.p90 !== null && t("insights.speed.p90", { value: span(now.firstReply.p90) })}
         </Tile>
@@ -275,7 +286,7 @@ function Speed({ data, days }: { data: SupportStats; days: Days }) {
           {perSolved(now) !== null && `${t("insights.quality.replies")}: ${number(perSolved(now)!, locale, 1)}`}
         </Tile>
       </div>
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 @3xl:grid-cols-2">
         <TicketLinks
           title={t("insights.speed.late")}
           tickets={data.late.map((ticket) => ({
@@ -453,7 +464,7 @@ function Volume({ data, days, from }: { data: SupportStats; days: Days; from: Da
   );
   return (
     <Section title={t("insights.volume.heading")}>
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-3 overflow-hidden rounded-lg border bg-card">
         <Tile
           label={t("insights.volume.opened")}
           value={
@@ -493,7 +504,7 @@ function Volume({ data, days, from }: { data: SupportStats; days: Days; from: Da
           )}
         </div>
       )}
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid gap-3 @3xl:grid-cols-2">
         <Chart
           kind="bars"
           title={`${t("insights.volume.opened")}, ${t("insights.volume.solved")}`}
@@ -522,7 +533,7 @@ function Team({ data, days }: { data: SupportStats; days: Days }) {
       <div className="overflow-hidden rounded-lg border bg-card">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b bg-muted/40 text-xs font-medium text-muted-foreground">
+            <tr className="border-b text-xs font-medium text-muted-foreground">
               <th className="px-4 py-2 text-start font-medium">{t("insights.team.agent")}</th>
               <th className="px-4 py-2 text-end font-medium">{t("insights.team.open")}</th>
               <th className="px-4 py-2 text-end font-medium">{t("insights.team.waiting")}</th>
@@ -545,7 +556,7 @@ function Team({ data, days }: { data: SupportStats; days: Days }) {
                   <td className="w-full max-w-0 truncate px-4 py-2.5 font-medium">{row.agent ? <bdi>{row.agent.name}</bdi> : <span className="font-normal text-muted-foreground">{t("insights.team.unassigned")}</span>}</td>
                   <td className={cell}>{link("open", row.open)}</td>
                   <td className={cell}>{link("waiting", row.waiting)}</td>
-                  <td className={cell}>
+                  <td className={cn(cell, "whitespace-nowrap")}>
                     <span className="me-2">
                       <Delta now={row.solved} before={row.solvedBefore} days={days} />
                     </span>
@@ -640,9 +651,9 @@ function Topics({ data, days, from }: { data: AiInsights; days: Days; from: Date
           <div className="overflow-hidden rounded-lg border bg-card">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b bg-muted/40 text-xs text-muted-foreground">
+                <tr className="border-b text-xs text-muted-foreground">
                   <th className="px-4 py-2 text-start font-medium">{t("insights.topics.topic")}</th>
-                  <th className="hidden px-4 py-2 text-start font-medium sm:table-cell">{t("insights.topics.trend")}</th>
+                  <th className="hidden px-4 py-2 text-start font-medium @xl:table-cell">{t("insights.topics.trend")}</th>
                   <th className="px-4 py-2 text-end font-medium">{t("insights.topics.tickets")}</th>
                   <th className="px-4 py-2 text-end font-medium" title={t("insights.topics.acceptedHelp")}>
                     {t("insights.topics.accepted")}
@@ -657,7 +668,7 @@ function Topics({ data, days, from }: { data: AiInsights; days: Days; from: Date
                         <bdi>{name(topic.topic)}</bdi>
                       </Link>
                     </td>
-                    <td className="hidden px-4 py-2 sm:table-cell">
+                    <td className="hidden px-4 py-2 @xl:table-cell">
                       <Sparkline values={topic.days} />
                     </td>
                     <td className="px-4 py-2 text-end tabular-nums whitespace-nowrap">
@@ -680,7 +691,7 @@ function Topics({ data, days, from }: { data: AiInsights; days: Days; from: Date
               </tbody>
             </table>
           </div>
-          <div className="grid gap-3 lg:grid-cols-2">
+          <div className="grid gap-3 @3xl:grid-cols-2">
             {urgencyTotal > 0 && (
               <div className="space-y-3 rounded-lg border bg-card p-4">
                 <p className="text-sm text-muted-foreground">{t("insights.topics.urgency")}</p>
@@ -737,7 +748,7 @@ function AiShare({ data, days }: { data: AiInsights; days: Days }) {
           />
         </div>
       )}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 overflow-hidden rounded-lg border bg-card @3xl:grid-cols-4">
         {carried(now) !== null && (
           <Tile
             label={t("insights.ai.carried")}
@@ -770,7 +781,7 @@ function SelfServe({ data, days }: { data: AiInsights; days: Days }) {
   const rated = now.helpful + now.notHelpful;
   return (
     <Section title={t("insights.selfServe.heading")}>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 overflow-hidden rounded-lg border bg-card @3xl:grid-cols-3">
         <Tile
           label={t("insights.selfServe.deflected")}
           value={
@@ -880,12 +891,12 @@ export function SpikeAlerts({ tickets = true }: { tickets?: boolean }) {
     <div className="space-y-3">
       {dialog}
       {spikes.data.map((spike) => (
-        <div key={spike.id} role="alert" className="rounded-lg border bg-card px-4 py-3 shadow-xs motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-300">
+        <div key={spike.id} role="alert" className="rounded-lg border border-destructive/30 bg-destructive/[0.04] px-4 py-3 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-300">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
             <div className="flex min-w-[14rem] flex-1 gap-3">
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
               <div className="space-y-0.5 text-sm">
-                <p className="font-medium">{t("insights.spike.title", { topic: spike.topic })}</p>
+                <p className="font-medium text-destructive">{t("insights.spike.title", { topic: spike.topic })}</p>
                 <p className="text-muted-foreground">
                   {t(spike.usual >= 0.5 ? "insights.spike.body" : "insights.spike.bodyNew", {
                     customers: number(spike.customers, locale),
@@ -914,7 +925,7 @@ export function SpikeAlerts({ tickets = true }: { tickets?: boolean }) {
             </div>
           </div>
           {tickets && spike.latest.length > 0 && (
-            <ul className="mt-3 space-y-1 border-t pt-3 text-sm">
+            <ul className="mt-3 space-y-1 border-t border-destructive/20 pt-3 text-sm">
               {spike.latest.map((ticket) => (
                 <li key={ticket.id}>
                   <Link href={ticketHref(ticket.id)} className="flex items-baseline gap-2 underline-offset-2 hover:underline">

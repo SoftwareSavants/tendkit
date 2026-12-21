@@ -2,7 +2,8 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Download, Loader2 } from "lucide-react";
+import { AlertCircle, Check, Download, Loader2, ScrollText } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useSupport, type Translate } from "./provider";
 import type { AuditEntry, AuditFilters, AuditSettings } from "./client";
 import { formatTimestamp } from "./format";
+import { ScreenState } from "./parts";
 
 /** The action filter: each option is an action, or a group of them (ending in "."). */
 const GROUPS = [
@@ -79,10 +81,10 @@ export function SupportAuditLog() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="flex flex-wrap items-end gap-x-3 gap-y-3 rounded-lg border bg-card p-3">
         <Field label={t("audit.who")} htmlFor="support-audit-who">
           <Select value={actor} onValueChange={(value) => setActor(String(value))}>
-            <SelectTrigger id="support-audit-who" className="h-9 w-48">
+            <SelectTrigger id="support-audit-who" className="h-8 w-44 data-[size=default]:h-8">
               <SelectValue>{actorLabel(actor)}</SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -102,7 +104,7 @@ export function SupportAuditLog() {
         </Field>
         <Field label={t("audit.what")} htmlFor="support-audit-what">
           <Select value={action} onValueChange={(value) => setAction(String(value))}>
-            <SelectTrigger id="support-audit-what" className="h-9 w-56">
+            <SelectTrigger id="support-audit-what" className="h-8 w-48 data-[size=default]:h-8">
               <SelectValue>{actionLabel(action)}</SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -116,16 +118,16 @@ export function SupportAuditLog() {
           </Select>
         </Field>
         <Field label={t("audit.target")} htmlFor="support-audit-target">
-          <Input id="support-audit-target" value={target} onChange={(e) => setTarget(e.target.value)} className="h-9 w-72 font-mono text-xs" spellCheck={false} />
+          <Input id="support-audit-target" value={target} onChange={(e) => setTarget(e.target.value)} className="h-8 w-64 font-mono text-xs" spellCheck={false} />
         </Field>
         <Field label={t("audit.from")} htmlFor="support-audit-from">
-          <Input id="support-audit-from" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} className="h-9 w-40" />
+          <Input id="support-audit-from" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} className="h-8 w-36" />
         </Field>
         <Field label={t("audit.to")} htmlFor="support-audit-to">
-          <Input id="support-audit-to" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className="h-9 w-40" />
+          <Input id="support-audit-to" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className="h-8 w-36" />
         </Field>
         {client.exportAudit && (
-          <Button type="button" variant="outline" className="ms-auto" disabled={exported.isPending} onClick={() => exported.mutate()}>
+          <Button type="button" variant="outline" size="sm" className="ms-auto" disabled={exported.isPending} onClick={() => exported.mutate()}>
             {exported.isPending ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
             {t("audit.export")}
           </Button>
@@ -135,18 +137,32 @@ export function SupportAuditLog() {
       {exported.data?.truncated && <p className="text-sm text-muted-foreground">{t("audit.exportTruncated", { rows: exported.data.rows })}</p>}
 
       {entries.error ? (
-        <div className="rounded-lg border bg-card px-4 py-12 text-center">
-          <p className="text-sm text-destructive">{message(entries.error, t("errors.load"))}</p>
-          <Button variant="outline" size="sm" className="mt-3" onClick={() => entries.refetch()}>
-            {t("actions.retry")}
-          </Button>
+        <div className="rounded-lg border bg-card">
+          <ScreenState
+            icon={AlertCircle}
+            tone="error"
+            title={message(entries.error, t("errors.load"))}
+            action={
+              <Button variant="outline" size="sm" onClick={() => entries.refetch()}>
+                {t("actions.retry")}
+              </Button>
+            }
+          />
         </div>
       ) : !entries.data ? (
-        <Skeleton className="h-96" />
+        <div className="divide-y overflow-hidden rounded-lg border bg-card" aria-busy>
+          {Array.from({ length: 8 }, (_, i) => (
+            <div key={i} className="flex items-center gap-6 px-4 py-3">
+              <Skeleton className="h-3.5 w-28" />
+              <Skeleton className="h-3.5 w-24" />
+              <Skeleton className="h-3.5 w-48" />
+            </div>
+          ))}
+        </div>
       ) : items.length ? (
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full text-sm">
-            <thead className="border-b text-start text-xs text-muted-foreground">
+            <thead className="border-b bg-card text-start text-xs text-muted-foreground">
               <tr>
                 <th className="px-4 py-2.5 text-start font-medium">{t("audit.when")}</th>
                 <th className="px-4 py-2.5 text-start font-medium">{t("audit.who")}</th>
@@ -157,11 +173,13 @@ export function SupportAuditLog() {
             </thead>
             <tbody className="divide-y">
               {items.map((entry) => (
-                <tr key={entry.id} className="align-top">
+                <tr key={entry.id} className="align-top transition-colors hover:bg-muted/40">
                   <td className="whitespace-nowrap px-4 py-2.5 tabular-nums text-muted-foreground">{formatTimestamp(entry.at, locale)}</td>
-                  <td className="whitespace-nowrap px-4 py-2.5">{who(entry, t)}</td>
+                  <td className="whitespace-nowrap px-4 py-2.5">
+                    <bdi className={cn(entry.actor === "agent" || entry.actor === "email" ? "font-medium" : "text-muted-foreground")}>{who(entry, t)}</bdi>
+                  </td>
                   <td className="px-4 py-2.5">
-                    <p>{t(`audit.actions.${entry.action}`)}</p>
+                    <p className="font-medium">{t(`audit.actions.${entry.action}`)}</p>
                     {entry.targetId && (
                       <p className="font-mono text-xs text-muted-foreground" title={entry.targetType ?? undefined}>
                         {entry.targetId}
@@ -182,7 +200,9 @@ export function SupportAuditLog() {
           </table>
         </div>
       ) : (
-        <p className="rounded-lg border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">{t("audit.empty")}</p>
+        <div className="rounded-lg border border-dashed">
+          <ScreenState icon={ScrollText} title={t("audit.empty")} />
+        </div>
       )}
 
       {(pages.length > 1 || entries.data?.next) && (
@@ -229,8 +249,8 @@ function Settings() {
   };
 
   return (
-    <section className="max-w-2xl space-y-5 border-t pt-6">
-      <h2 className="text-sm font-medium">{t("audit.settings.heading")}</h2>
+    <section className="max-w-2xl space-y-5 border-t pt-8">
+      <h2 className="text-base font-semibold tracking-tight">{t("audit.settings.heading")}</h2>
       <div className="space-y-1">
         <label htmlFor="support-audit-retention" className="text-sm font-medium">
           {t("audit.settings.retention")}

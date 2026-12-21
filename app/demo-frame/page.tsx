@@ -6,10 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SupportPortalProvider, SupportProvider } from "@/registry/support-ui/provider";
-import { SupportInbox } from "@/registry/support-ui/support-inbox";
 import { SupportInsights } from "@/registry/support-ui/support-insights";
 import { SupportRequest, SupportRequests } from "@/registry/support-ui/support-requests";
-import { SupportTicket } from "@/registry/support-ui/support-ticket";
+import { SupportWorkspace } from "@/registry/support-ui/support-workspace";
 import { SupportAiSettings } from "@/registry/support-ui/support-ai-settings";
 import { VIEWER, createDemoClients, demoSignal } from "@/site/demo-client";
 import { AccountPanel } from "@/site/demo/account-panel";
@@ -94,12 +93,11 @@ function App() {
             <h1 className="text-2xl font-semibold tracking-tight">AI</h1>
             <SupportAiSettings />
           </div>
-        ) : ticketId ? (
-          <SupportTicket key={ticketId} ticketId={ticketId} />
         ) : (
           <div className="space-y-4">
-            <SupportInbox />
-            <SignalControl />
+            {/* The demo's main area scrolls under a 48px header, with 24px of padding. */}
+            <SupportWorkspace ticketId={ticketId} stickyTop={0} listHeight="calc(100svh - 6rem)" />
+            {!ticketId && <SignalControl />}
           </div>
         )}
       </AgentShell>

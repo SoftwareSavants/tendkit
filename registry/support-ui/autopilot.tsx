@@ -60,10 +60,10 @@ export function AutopilotSettings() {
   const data = overview.data;
 
   return (
-    <section className="space-y-3 border-t pt-6">
+    <section className="space-y-4 border-t pt-8">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-[14rem] flex-1 space-y-1">
-          <h2 className="text-sm font-medium">{t("ai.autopilot.heading")}</h2>
+          <h2 className="text-base font-semibold tracking-tight">{t("ai.autopilot.heading")}</h2>
           <p className="text-sm text-muted-foreground">{t("ai.autopilot.help")}</p>
         </div>
         {data && !data.stopped && ai?.setAutopilot && data.topics.some((topic) => topic.stage === "on") && (
@@ -98,7 +98,7 @@ export function AutopilotSettings() {
         <Skeleton className="h-32" />
       ) : data.topics.length ? (
         <>
-          <ul className="divide-y rounded-lg border bg-card">
+          <ul className="divide-y overflow-hidden rounded-lg border bg-card">
             {data.topics.map((topic) => (
               <TopicRow
                 key={topic.topic}

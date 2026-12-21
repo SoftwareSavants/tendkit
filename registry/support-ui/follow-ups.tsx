@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 import { ScreenState } from "./parts";
 import { useSupport } from "./provider";
 import type { FollowUp, FollowUpSettings, FollowUpStep, TicketDetail, TimelineEvent, TimelineMessage } from "./client";
@@ -72,18 +73,28 @@ export function SupportFollowUpSettings() {
   const afterLabel = { none: t("followUps.settings.afterNothing"), now: t("followUps.settings.afterSolveNow"), later: t("followUps.settings.afterSolveLater") };
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <Toggle id="support-follow-ups-replies" label={t("followUps.settings.replies")} help={t("followUps.settings.repliesHelp")} checked={form.enabled} onChange={(enabled) => change({ enabled })} />
-      <Toggle id="support-follow-ups-started" label={t("followUps.settings.started")} help={t("followUps.settings.startedHelp")} checked={form.started} onChange={(started) => change({ started })} />
+    <div className="max-w-2xl space-y-8">
+      <div className="divide-y overflow-hidden rounded-lg border bg-card">
+        <Toggle id="support-follow-ups-replies" label={t("followUps.settings.replies")} help={t("followUps.settings.repliesHelp")} checked={form.enabled} onChange={(enabled) => change({ enabled })} />
+        <Toggle id="support-follow-ups-started" label={t("followUps.settings.started")} help={t("followUps.settings.startedHelp")} checked={form.started} onChange={(started) => change({ started })} />
+      </div>
 
-      <section className="space-y-3">
+      <section className={cn("space-y-4 transition-opacity", !on && "opacity-60")}>
         <div className="space-y-1">
-          <h2 className="text-sm font-medium">{t("followUps.settings.steps")}</h2>
+          <h2 className="text-base font-semibold tracking-tight">{t("followUps.settings.steps")}</h2>
           <p className="text-sm text-muted-foreground">{t("followUps.settings.stepsHelp", { name: "{name}", agent: "{agent}", ticket: "{ticket}" })}</p>
         </div>
-        <ol className="space-y-3">
+        {/* A timeline: each step hangs off a rail with its number, so the order and the gaps read at a glance. */}
+        <ol className="relative space-y-3 before:absolute before:inset-y-4 before:start-3 before:w-px before:bg-border">
           {form.steps.map((step, index) => (
-            <li key={index} className="space-y-3 rounded-lg border bg-card p-4">
+            <li key={index} className="relative ps-10">
+              <span
+                aria-hidden
+                className="absolute start-0 top-3.5 flex size-6 items-center justify-center rounded-full border bg-background text-xs font-medium tabular-nums text-muted-foreground"
+              >
+                {index + 1}
+              </span>
+              <div className="space-y-3 rounded-lg border bg-card p-4">
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="font-medium">{t("followUps.settings.step", { number: index + 1 })}</span>
                 <span className="text-muted-foreground">·</span>
@@ -111,6 +122,7 @@ export function SupportFollowUpSettings() {
               </div>
               <Textarea dir="auto" value={step.text} onChange={(e) => changeStep(index, { text: e.target.value })} className="min-h-24" aria-label={t("followUps.settings.message", { number: index + 1 })} />
               <Translations step={step} onChange={(translations) => changeStep(index, { translations })} />
+              </div>
             </li>
           ))}
         </ol>
@@ -119,6 +131,7 @@ export function SupportFollowUpSettings() {
             type="button"
             variant="outline"
             size="sm"
+            className="ms-10"
             onClick={() => change({ steps: [...form.steps, { days: form.steps.at(-1)?.days ?? 3, text: "", translations: [] }] })}
           >
             <Plus className="size-4" />
@@ -128,7 +141,7 @@ export function SupportFollowUpSettings() {
       </section>
 
       <section className="space-y-2">
-        <label className="text-sm font-medium" htmlFor="support-follow-ups-after">
+        <label className="text-base font-semibold tracking-tight" htmlFor="support-follow-ups-after">
           {t("followUps.settings.after")}
         </label>
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -167,7 +180,7 @@ export function SupportFollowUpSettings() {
 
       {on && <p className="text-sm text-muted-foreground">{t("followUps.settings.night")}</p>}
 
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 border-t pt-4">
         <Button type="button" disabled={!dirty || save.isPending} onClick={() => save.mutate(form)}>
           {save.isPending && <Loader2 className="size-4 animate-spin" />}
           {t("followUps.settings.save")}
@@ -186,7 +199,7 @@ export function SupportFollowUpSettings() {
 
 function Toggle({ id, label, help, checked, onChange }: { id: string; label: string; help: string; checked: boolean; onChange: (checked: boolean) => void }) {
   return (
-    <section className="flex items-start justify-between gap-4">
+    <section className="flex items-start justify-between gap-4 px-4 py-3.5">
       <div className="space-y-1">
         <label htmlFor={id} className="text-sm font-medium">
           {label}

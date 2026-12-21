@@ -86,13 +86,13 @@ export function SupportAiSettings() {
   };
 
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="max-w-2xl space-y-8">
       {!editable && <p className="rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">{t("ai.settings.adminOnly")}</p>}
       <section className="space-y-2">
-        <label htmlFor="support-ai-guidance" className="text-sm font-medium">
+        <label htmlFor="support-ai-guidance" className="text-base font-semibold tracking-tight">
           {t("ai.settings.guidance")}
         </label>
-        <p className="text-sm text-muted-foreground">{t("ai.settings.guidanceHelp")}</p>
+        <p className="-mt-1 text-sm text-muted-foreground">{t("ai.settings.guidanceHelp")}</p>
         <Textarea
           id="support-ai-guidance"
           dir="auto"
@@ -113,10 +113,10 @@ export function SupportAiSettings() {
       </section>
 
       <section className="space-y-2">
-        <label htmlFor="support-ai-topic" className="text-sm font-medium">
+        <label htmlFor="support-ai-topic" className="text-base font-semibold tracking-tight">
           {t("ai.settings.topics")}
         </label>
-        <p className="text-sm text-muted-foreground">{t("ai.settings.topicsHelp")}</p>
+        <p className="-mt-1 text-sm text-muted-foreground">{t("ai.settings.topicsHelp")}</p>
         <div className="flex flex-wrap items-center gap-1.5">
           {form.topics.map((name) => (
             <span key={name} className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-1 text-sm">
@@ -153,7 +153,8 @@ export function SupportAiSettings() {
         </div>
       </section>
 
-      <section className="flex items-start justify-between gap-4">
+      <div className="divide-y overflow-hidden rounded-lg border bg-card">
+      <section className="flex items-start justify-between gap-4 px-4 py-3.5">
         <div className="space-y-1">
           <label htmlFor="support-ai-arrival" className="text-sm font-medium">
             {t("ai.settings.draftOnArrival")}
@@ -164,7 +165,7 @@ export function SupportAiSettings() {
       </section>
 
       {form.selfServe !== undefined && (
-        <section className="flex items-start justify-between gap-4">
+        <section className="flex items-start justify-between gap-4 px-4 py-3.5">
           <div className="space-y-1">
             <label htmlFor="support-ai-self-serve" className="text-sm font-medium">
               {t("ai.settings.selfServe")}
@@ -174,6 +175,7 @@ export function SupportAiSettings() {
           <Switch id="support-ai-self-serve" disabled={!editable} checked={form.selfServe} onCheckedChange={(checked) => change({ selfServe: Boolean(checked) })} />
         </section>
       )}
+      </div>
 
       {editable && (
       <div className="flex items-center gap-3">
@@ -191,10 +193,10 @@ export function SupportAiSettings() {
       </div>
       )}
 
-      <section className="space-y-2 border-t pt-6">
+      <section className="space-y-4 border-t pt-8">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
-            <h2 className="text-sm font-medium">{t("ai.settings.knowledge")}</h2>
+            <h2 className="text-base font-semibold tracking-tight">{t("ai.settings.knowledge")}</h2>
             <p className="text-sm text-muted-foreground">{t("ai.settings.knowledgeHelp")}</p>
           </div>
           {editable && saved.sources.length > 0 && (
@@ -205,7 +207,7 @@ export function SupportAiSettings() {
           )}
         </div>
         {saved.sources.length ? (
-          <ul className="divide-y rounded-lg border bg-card">
+          <ul className="divide-y overflow-hidden rounded-lg border bg-card">
             {saved.sources.map((source) => (
               <li key={source.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm">
                 <bdi className="font-medium">{source.id}</bdi>
@@ -247,12 +249,12 @@ function Actions({ actions }: { actions: ActionSetting[] }) {
   if (!actions.length) return null;
 
   return (
-    <section className="space-y-2 border-t pt-6">
+    <section className="space-y-4 border-t pt-8">
       <div className="space-y-1">
-        <h2 className="text-sm font-medium">{t("ai.actions.heading")}</h2>
+        <h2 className="text-base font-semibold tracking-tight">{t("ai.actions.heading")}</h2>
         <p className="text-sm text-muted-foreground">{t("ai.actions.help")}</p>
       </div>
-      <ul className="divide-y rounded-lg border bg-card">
+      <ul className="divide-y overflow-hidden rounded-lg border bg-card">
         {actions.map((action) => {
           const lookup = action.approval === "never";
           // While the change is on its way, the switch shows where it's going.
@@ -383,10 +385,10 @@ function ApprovedAnswers() {
   if (!enabled) return null;
 
   return (
-    <section className="space-y-2 border-t pt-6">
+    <section className="space-y-4 border-t pt-8">
       <div className="flex items-start justify-between gap-4">
         <div className="space-y-1">
-          <h2 className="text-sm font-medium">{t("ai.answers.heading")}</h2>
+          <h2 className="text-base font-semibold tracking-tight">{t("ai.answers.heading")}</h2>
           <p className="text-sm text-muted-foreground">{t("ai.answers.help")}</p>
         </div>
         <Button type="button" variant="outline" size="sm" onClick={() => setEditing("new")}>
@@ -395,7 +397,7 @@ function ApprovedAnswers() {
         </Button>
       </div>
       {answers.data?.length ? (
-        <ul className="divide-y rounded-lg border bg-card">
+        <ul className="divide-y overflow-hidden rounded-lg border bg-card">
           {answers.data.map((answer) => (
             <li key={answer.id} className="flex items-center gap-3 px-4 py-3">
               <div className="min-w-0 flex-1">
@@ -461,13 +463,13 @@ function Gaps() {
   if (!ai?.listGaps) return null;
 
   return (
-    <section id="support-gaps" className="scroll-mt-6 space-y-2 border-t pt-6">
+    <section id="support-gaps" className="scroll-mt-6 space-y-4 border-t pt-8">
       <div className="space-y-1">
-        <h2 className="text-sm font-medium">{t("ai.gaps.heading")}</h2>
+        <h2 className="text-base font-semibold tracking-tight">{t("ai.gaps.heading")}</h2>
         <p className="text-sm text-muted-foreground">{t("ai.gaps.help")}</p>
       </div>
       {gaps.data?.length ? (
-        <ul className="divide-y rounded-lg border bg-card">
+        <ul className="divide-y overflow-hidden rounded-lg border bg-card">
           {gaps.data.map((gap) => (
             <li key={gap.id} className="space-y-2 px-4 py-3">
               <div>

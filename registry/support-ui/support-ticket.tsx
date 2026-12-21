@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ArrowLeft, Ban, ChevronDown, ChevronUp, FileText, Keyboard, Link2, Lock, MoreHorizontal, RotateCw, UserPen, Zap } from "lucide-react";
+import { AlertCircle, ArrowLeft, Ban, ChevronDown, ChevronUp, Command, FileText, Keyboard, Link2, Lock, MoreHorizontal, RotateCw, UserPen, X, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -22,7 +22,8 @@ import { NewTicketButton } from "./new-ticket-dialog";
 import { useSupport, useCan } from "./provider";
 import type { Agent, TicketAction, TicketDetail, TicketStatus, TimelineEvent, TimelineMessage } from "./client";
 import { contactLabel, formatTimestamp, formatWhen } from "./format";
-import { AgentAvatar, AttachmentChip, EmailFrame, MessageText, ScreenState, ShortcutsDialog, StatusIcon, TICKET_SHORTCUTS, UnknownSenderBadge, useModKey, useShortcuts } from "./parts";
+import { AgentAvatar, AttachmentChip, EmailFrame, MessageText, ScreenState, COMMAND_EVENT, ShortcutsDialog, StatusIcon, TICKET_SHORTCUTS, UnknownSenderBadge, commandShortcut, useModKey, useShortcuts, useWorkspace } from "./parts";
+import { SupportCommandMenu } from "./support-command";
 import { SupportComposer } from "./support-composer";
 import { LinkCustomerDialog } from "./link-customer-dialog";
 import { ChangeContactDialog } from "./change-contact-dialog";
@@ -48,6 +49,9 @@ export function SupportTicket({ ticketId }: { ticketId: string }) {
   const solve = useTicketMutation(ticketId, (status: TicketStatus) => client.setStatus({ ticketId, status }));
   const [help, setHelp] = useState(false);
   const mod = useModKey();
+  // Next to the list in a split workspace, the list moves between tickets and this one only closes.
+  const workspace = useWorkspace();
+  const embedded = Boolean(workspace?.split);
 
   // The tickets either side of this one, in the inbox list it was opened from, when that list is still loaded.
   const neighbours = useMemo(() => {
@@ -74,9 +78,9 @@ export function SupportTicket({ ticketId }: { ticketId: string }) {
 
   const status = ticket.data?.ticket.status;
   useShortcuts({
-    j: () => go(neighbours.next),
-    k: () => go(neighbours.previous),
-    u: () => router.push(inboxHref),
+    j: embedded ? null : () => go(neighbours.next),
+    k: embedded ? null : () => go(neighbours.previous),
+    u: () => (embedded ? router.replace(inboxHref, { scroll: false }) : router.push(inboxHref)),
     e: can("status") && status && status !== "solved" && status !== "spam" && !solve.isPending ? () => solve.mutate("solved") : null,
     "?": () => setHelp(true),
   });
@@ -130,15 +134,19 @@ export function SupportTicket({ ticketId }: { ticketId: string }) {
     <div className="@container space-y-5">
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <Link
-            href={inboxHref}
-            className="-ms-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
-          >
-            <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden />
-            {t("ticket.back")}
-          </Link>
+          {embedded ? (
+            <span className="text-sm text-muted-foreground tabular-nums">#{detail.ticket.number}</span>
+          ) : (
+            <Link
+              href={inboxHref}
+              className="-ms-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+            >
+              <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden />
+              {t("ticket.back")}
+            </Link>
+          )}
           <div className="flex items-center gap-1">
-            {(neighbours.previous || neighbours.next) && (
+            {!embedded && (neighbours.previous || neighbours.next) && (
               <>
                 <Button variant="ghost" size="icon" className={step} disabled={!neighbours.previous} onClick={() => go(neighbours.previous)} aria-label={t("shortcuts.previous")} title={`${t("shortcuts.previous")} (K)`}>
                   <ChevronUp className="size-4" />
@@ -148,9 +156,17 @@ export function SupportTicket({ ticketId }: { ticketId: string }) {
                 </Button>
               </>
             )}
+            <Button variant="ghost" size="icon" className={cn(step, "hidden @3xl:inline-flex")} onClick={() => window.dispatchEvent(new Event(COMMAND_EVENT))} aria-label={t("command.open")} title={`${t("command.open")} (${mod}K)`}>
+              <Command className="size-4" />
+            </Button>
             <Button variant="ghost" size="icon" className={cn(step, "hidden @3xl:inline-flex")} onClick={() => setHelp(true)} aria-label={t("shortcuts.title")} title={t("shortcuts.title")}>
               <Keyboard className="size-4" />
             </Button>
+            {embedded && (
+              <Button variant="ghost" size="icon" className={step} onClick={() => router.replace(inboxHref, { scroll: false })} aria-label={t("ticket.close")} title={`${t("ticket.close")} (U)`}>
+                <X className="size-4" />
+              </Button>
+            )}
           </div>
         </div>
         <div className="flex flex-col gap-3 @4xl:flex-row @4xl:items-start @4xl:justify-between @4xl:gap-6">
@@ -180,11 +196,20 @@ export function SupportTicket({ ticketId }: { ticketId: string }) {
         </div>
         <CustomerSidebar detail={detail} />
       </div>
+      {!workspace && <SupportCommandMenu ticketId={ticketId} />}
       <ShortcutsDialog
         open={help}
         onOpenChange={setHelp}
         groups={[
-          { title: t("shortcuts.ticket"), shortcuts: [...TICKET_SHORTCUTS(t), { keys: ["?"], label: t("shortcuts.help") }] },
+          {
+            title: t("shortcuts.ticket"),
+            shortcuts: [
+              ...TICKET_SHORTCUTS(t).filter((shortcut) => !embedded || !["J", "K", "U"].includes(shortcut.keys[0]!)),
+              ...(embedded ? [{ keys: ["J", "K"], label: t("shortcuts.moveOpen") }, { keys: ["U"], label: t("shortcuts.close") }] : []),
+              commandShortcut(t, mod),
+              { keys: ["?"], label: t("shortcuts.help") },
+            ],
+          },
           { title: t("shortcuts.reply"), shortcuts: [{ keys: [mod, "\u21b5"], label: t("shortcuts.send") }, { keys: ["Esc"], label: t("shortcuts.leave") }] },
         ]}
       />

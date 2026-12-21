@@ -15,7 +15,7 @@ import { ProposedActions, undecidedActions } from "./actions";
 import { HeldReply, useAutopilotReason } from "./autopilot";
 import { VoiceButton, VoicePanel, useVoice, useVoiceEngine, type VoiceIntent } from "./voice";
 import { SendLaterMenu } from "./send-later";
-import { Kbd, useModKey, useShortcuts } from "./parts";
+import { COMPOSE_EVENT, Kbd, useModKey, useShortcuts } from "./parts";
 
 type Mode = "reply" | "note";
 
@@ -337,6 +337,14 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
     });
   };
   useShortcuts({ r: () => compose("reply"), n: () => compose("note") });
+  const composeRef = useRef(compose);
+  composeRef.current = compose;
+  // The command menu asks for the reply box the same way.
+  useEffect(() => {
+    const onCompose = (event: Event) => composeRef.current((event as CustomEvent<Mode>).detail === "note" ? "note" : "reply");
+    window.addEventListener(COMPOSE_EVENT, onCompose);
+    return () => window.removeEventListener(COMPOSE_EVENT, onCompose);
+  }, []);
 
   const tooLong = maxLength !== null && text.length > maxLength;
   const canSend = text.trim().length > 0 && !tooLong && uploading === 0 && !send.isPending && busy === null && !voiceOn && (mode === "note" || !blocked);
