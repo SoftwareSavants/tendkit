@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import DOMPurify from "dompurify";
 import { Paperclip } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -130,7 +130,9 @@ export function useModKey() {
  */
 export function useShortcuts(keys: Record<string, ((event: KeyboardEvent) => void) | null | undefined | false>) {
   const latest = useRef(keys);
-  latest.current = keys;
+  useLayoutEffect(() => {
+    latest.current = keys;
+  });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;

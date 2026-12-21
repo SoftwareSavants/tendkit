@@ -338,7 +338,9 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
   };
   useShortcuts({ r: () => compose("reply"), n: () => compose("note") });
   const composeRef = useRef(compose);
-  composeRef.current = compose;
+  useLayoutEffect(() => {
+    composeRef.current = compose;
+  });
   // The command menu asks for the reply box the same way.
   useEffect(() => {
     const onCompose = (event: Event) => composeRef.current((event as CustomEvent<Mode>).detail === "note" ? "note" : "reply");

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -54,7 +54,8 @@ export function SupportTicket({ ticketId }: { ticketId: string }) {
   const embedded = Boolean(workspace?.split);
 
   // The tickets either side of this one, in the inbox list it was opened from, when that list is still loaded.
-  const neighbours = useMemo(() => {
+  // Read on every render (cheap): the cache changes without this component knowing.
+  const neighbours = (() => {
     const lists = queryClient
       .getQueryCache()
       .findAll({ queryKey: ["support", "tickets"] })
@@ -65,7 +66,7 @@ export function SupportTicket({ ticketId }: { ticketId: string }) {
       if (items && at !== -1) return { previous: items[at - 1]?.id ?? null, next: items[at + 1]?.id ?? null };
     }
     return { previous: null, next: null };
-  }, [queryClient, ticketId]);
+  })();
   const go = (id: string | null) => {
     if (!id) return;
     try {
@@ -402,12 +403,9 @@ function Timeline({ detail, agents }: { detail: TicketDetail; agents: Agent[] })
     (event.type === "ticket_started" && Boolean(client.ai) && detail.timeline.some((e) => e.type === "message" && outreachMark(detail, e.message)?.sent.id === event.id));
 
   // Messages that arrive while the ticket is open slide in; the ones there on load are simply there.
-  const seen = useRef<Set<string> | null>(null);
   const ids = detail.timeline.map((entry) => (entry.type === "message" ? entry.message.id : entry.event.id));
-  const fresh = seen.current ? new Set(ids.filter((id) => !seen.current!.has(id))) : new Set<string>();
-  useEffect(() => {
-    seen.current = new Set(ids);
-  });
+  const [seen] = useState(() => new Set(ids));
+  const fresh = new Set(ids.filter((id) => !seen.has(id)));
   const arrive = "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2 motion-safe:duration-300";
 
   return (
