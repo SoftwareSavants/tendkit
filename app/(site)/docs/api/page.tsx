@@ -98,9 +98,10 @@ export default function ApiRoute() {
       </p>
       <Code title="Clients" lang="ts" code={CLIENTS} />
       <p>
-        <code>getSupportSession()</code> returns the signed-in agent as <code>{"{ id, ai }"}</code>: the{" "}
-        <code>viewerId</code> for <code>SupportProvider</code>, and whether the server has AI. It throws for anyone
-        who isn&apos;t an agent. See <Link href="/docs/screens">Inbox and tickets</Link> and{" "}
+        <code>getSupportSession()</code> returns the signed-in agent as{" "}
+        <code>{"{ id, ai, role, permissions }"}</code>: the <code>viewerId</code> for <code>SupportProvider</code>,
+        whether the server has AI, and their <Link href="/docs/roles">role</Link> and what it allows, for{" "}
+        <code>SupportProvider</code>&apos;s <code>permissions</code>. It throws for anyone who isn&apos;t an agent. See <Link href="/docs/screens">Inbox and tickets</Link> and{" "}
         <Link href="/docs/portal">Customer portal</Link> for the pages.
       </p>
       <Props
@@ -128,6 +129,7 @@ export default function ApiRoute() {
           { name: "maxUploadBytes", type: "number", default: "25 MB", description: "The largest file an upload may carry, voice recordings included. The service's maxAttachmentBytes still applies." },
           { name: "files", type: "SupportFiles", description: <>Serves the download links of <code>diskStorage</code>: pass the storage itself. See <a href="#files-on-disk">Files on disk</a>.</> },
           { name: "log", type: "(level, message, data) => void", default: "console", description: "Where unexpected errors go, with their stack." },
+          { name: "requestContext", type: "(request) => { ip?, userAgent? }", description: <>Where a request came from, for the <Link href="/docs/roles#audit-log">audit log</Link>. Defaults to the first of <code>cf-connecting-ip</code>, <code>x-real-ip</code> and <code>x-forwarded-for</code>, and <code>user-agent</code>. Those headers are what your host or proxy sets; behind one that doesn&apos;t, a caller can write them.</> },
         ]}
       />
       <p>
@@ -141,7 +143,7 @@ export default function ApiRoute() {
         rows={[
           { name: "POST /agent/<method>", type: "SupportClient", description: "Every method the inbox and ticket screens call." },
           { name: "POST /agent/ai/<method>", type: "SupportAiClient", description: "Every AI method, when createSupport has ai. Otherwise 404." },
-          { name: "POST /agent/session", type: "{ id, ai }", description: "The signed-in agent, for getSupportSession." },
+          { name: "POST /agent/session", type: "{ id, ai, role, permissions }", description: "The signed-in agent, for getSupportSession." },
           { name: "POST /portal/<method>", type: "SupportPortalClient", description: "Every portal method, with the Ask box, when you pass customer." },
           { name: "GET, POST /webhooks/<channel id>", type: "handleWebhook", description: <>Your channels&apos; webhooks, handed to <code>support.handleWebhook</code> untouched. No header or sign-in: each channel checks its provider&apos;s signature. See <Link href="/docs/webhooks">Webhooks and scheduling</Link>.</> },
           { name: "GET, POST /cron", type: "runScheduled", description: "The scheduled job, with your cronSecret. See below." },
@@ -165,7 +167,12 @@ export default function ApiRoute() {
         </li>
         <li>
           <strong>Only your team gets into the inbox.</strong> Nobody signed in gets 401, and an id your directory
-          doesn&apos;t list as an agent gets 403. An assignee must be on the team too.
+          doesn&apos;t list as an agent gets 403, recorded in the audit log as <code>access.refused</code> with the
+          request&apos;s address. An assignee must be on the team too.
+        </li>
+        <li>
+          <strong>Each role does only what it allows.</strong> The service checks the agent&apos;s role on every
+          write and the route answers 403 with its message. See <Link href="/docs/roles">Roles and audit log</Link>.
         </li>
         <li>
           <strong>Customers see only their own.</strong> Their account&apos;s requests, and without{" "}

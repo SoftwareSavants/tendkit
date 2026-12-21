@@ -19,11 +19,13 @@ import {
   type SQL,
 } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
-import type { SupportStore, TicketCounts } from "../store";
+import type { AuditQuery, SupportStore, TicketCounts } from "../store";
+import type { AuditActor, AuditEntry, AuditTargetType } from "../audit";
 import type { AgentToken, Attachment, Contact, FollowUpState, Identity, Message, ScheduledReply, Ticket, TicketEvent } from "../types";
 import {
   supportAgentTokens,
   supportAttachments,
+  supportAudit,
   supportChannelState,
   supportContactIdentities,
   supportContacts,
@@ -44,9 +46,14 @@ type Db = PgDatabase<PgQueryResultHKT, any, any>;
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 export function createPostgresStore(db: Db): SupportStore {
+  return buildStore(db, false);
+}
+
+/** `inTransaction`: `db` is a transaction, where a failed audit insert must not abort the rest. */
+function buildStore(db: Db, inTransaction: boolean): SupportStore {
   const store: SupportStore = {
     async transaction(fn) {
-      return db.transaction((tx) => fn(createPostgresStore(tx as unknown as Db)));
+      return db.transaction((tx) => fn(buildStore(tx as unknown as Db, true)));
     },
 
     async findContactByIdentity(identity) {
@@ -623,8 +630,83 @@ export function createPostgresStore(db: Db): SupportStore {
         .limit(query.limit);
       return rows.map((row) => ({ ticket: row.ticket as Ticket, followUp: row.followUp ? toFollowUp(row.followUp) : null }));
     },
+
+    async insertAudit(entry) {
+      // In a transaction, a savepoint: an insert that fails leaves the change it records in place.
+      if (inTransaction) await db.transaction((sp) => sp.insert(supportAudit).values(entry).then(() => {}));
+      else await db.insert(supportAudit).values(entry);
+    },
+
+    async insertAuditView(entry, since) {
+      if (!entry.agentId || !entry.ticketId) return false;
+      const [seen] = await db
+        .select({ id: supportAudit.id })
+        .from(supportAudit)
+        .where(and(eq(supportAudit.ticketId, entry.ticketId), eq(supportAudit.agentId, entry.agentId), eq(supportAudit.action, "ticket.viewed"), gte(supportAudit.at, since)))
+        .limit(1);
+      if (seen) return false;
+      await store.insertAudit(entry);
+      return true;
+    },
+
+    async listAudit(query) {
+      const a = supportAudit;
+      // Ids here are uuids: a cursor with anything else points nowhere.
+      if (query.before && !UUID.test(query.before.id)) return [];
+      const rows = await db
+        .select()
+        .from(a)
+        .where(and(...auditFilters(query, UUID.test(query.target ?? ""))))
+        .orderBy(desc(a.at), desc(a.id))
+        .limit(query.limit);
+      return rows.map(toAuditEntry);
+    },
+
+    async deleteAudit(before) {
+      const rows = await db.delete(supportAudit).where(lt(supportAudit.at, before)).returning({ id: supportAudit.id });
+      return rows.length;
+    },
+
+    async getAuditSettings() {
+      const [row] = await db.select({ audit: supportSettings.audit }).from(supportSettings).where(eq(supportSettings.id, "default")).limit(1);
+      return row?.audit ?? null;
+    },
+
+    async saveAuditSettings(settings, by, at) {
+      await db
+        .insert(supportSettings)
+        .values({ id: "default", audit: settings, updatedBy: by, updatedAt: at })
+        .onConflictDoUpdate({ target: supportSettings.id, set: { audit: settings, updatedBy: by, updatedAt: at } });
+    },
   };
   return store;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** `ticketIds`: the target can be a ticket's id (a uuid column here). */
+function auditFilters(query: AuditQuery, ticketIds: boolean): (SQL | undefined)[] {
+  const a = supportAudit;
+  const action = query.action?.endsWith(".") ? sql`${a.action} like ${`${escapeLike(query.action)}%`}` : query.action ? eq(a.action, query.action) : undefined;
+  return [
+    query.agentId ? eq(a.agentId, query.agentId) : undefined,
+    query.actor ? eq(a.actor, query.actor) : undefined,
+    action,
+    query.target ? (ticketIds ? or(eq(a.targetId, query.target), eq(a.ticketId, query.target)) : eq(a.targetId, query.target)) : undefined,
+    query.from ? gte(a.at, query.from) : undefined,
+    query.to ? lt(a.at, query.to) : undefined,
+    query.before ? or(lt(a.at, query.before.at), and(eq(a.at, query.before.at), lt(a.id, query.before.id))) : undefined,
+  ];
+}
+
+function toAuditEntry(row: typeof supportAudit.$inferSelect): AuditEntry {
+  return {
+    ...row,
+    actor: row.actor as AuditActor,
+    action: row.action as AuditEntry["action"],
+    targetType: row.targetType as AuditTargetType | null,
+    data: row.data ?? {},
+  };
 }
 
 function toFollowUp(row: typeof supportFollowUps.$inferSelect): FollowUpState {

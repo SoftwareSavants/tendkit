@@ -70,6 +70,7 @@ import {
   type SuppressReason,
 } from "./proactive";
 import { SupportError, type SupportAiContext, type SupportAiPlugin } from "./service";
+import { changes, type RequestContext } from "./audit";
 import type {
   ArrivalAlert,
   AccountFact,
@@ -1452,6 +1453,14 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
         actorId: null,
         data: { messageId: message.id, suggestionId: suggestion.id, topic: suggestion.topic, mode: setting.mode },
       });
+      await ctx.audit({
+        actor: "autopilot",
+        action: "autopilot.sent",
+        targetType: "message",
+        targetId: message.id,
+        ticketId: ticket.id,
+        data: { suggestionId: suggestion.id, topic: suggestion.topic, mode: setting.mode },
+      });
       await store.closeSuggestions(ticket.id, "discarded", at);
       return "sent";
     } catch (error) {
@@ -1560,8 +1569,10 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
     if (!pilot) throw new SupportError("invalid", "Autopilot isn't set up.");
     return pilot;
   };
-  async function requireManager(actorId: string) {
+  /** Switching on, restarting, thresholds: the "autopilot" permission (admins), then `canManage` when you set it. */
+  async function requireManager(actorId: string, context?: RequestContext | null) {
     if (!actorId) throw new SupportError("forbidden", "Autopilot needs to know who is deciding.");
+    await ctx.authorize(actorId, "autopilot", context);
     if (pilot && pilot.canManage && !(await pilot.canManage(actorId))) throw new SupportError("forbidden", "You don't have permission to change Autopilot.");
   }
 
@@ -1818,6 +1829,9 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
         autoBlock: null,
         lastError: null,
       });
+      if (!agentId) {
+        await ctx.audit({ actor: "autopilot", action: "outreach.sent", targetType: "outreach", targetId: row.id, ticketId: ticket.id, data: { kind: row.kind, messageId: message.id } });
+      }
       return "sent";
     } catch (error) {
       ctx.log("error", "ai: an outreach message couldn't be sent", { outreachId: row.id, error: String(error) });
@@ -2130,7 +2144,9 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
       return { guidance, topics, draftOnArrival, selfServe: asks };
     },
 
-    async updateSettings(patch: Partial<EditableAiSettings>): Promise<EditableAiSettings> {
+    /** Admins only (the "settings" permission). Pass your signed-in agent's id as `actorId`. */
+    async updateSettings(patch: Partial<EditableAiSettings> & { actorId: string; context?: RequestContext | null }): Promise<EditableAiSettings> {
+      await ctx.authorize(patch.actorId, "settings", patch.context);
       const clean: Partial<EditableAiSettings> = {};
       if (patch.guidance !== undefined) {
         if (patch.guidance.length > 20_000) throw new SupportError("too_large", "Keep the guidance under 20,000 characters.");
@@ -2148,16 +2164,35 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
         if (patch.selfServe && !selfServe) throw new SupportError("invalid", "Self-serve isn't set up.");
         clean.selfServe = Boolean(patch.selfServe);
       }
+      const before = await api.getSettings();
       const { guidance, topics, draftOnArrival, selfServe: asks } = await store.updateSettings(clean);
-      return { guidance, topics, draftOnArrival, selfServe: asks };
+      const after = { guidance, topics, draftOnArrival, selfServe: asks };
+      const changed = changes(before, after, ["guidance"]);
+      if (Object.keys(changed).length) {
+        await ctx.audit({ agentId: patch.actorId, action: "settings.ai", targetType: "setting", targetId: "ai", data: changed, context: patch.context });
+      }
+      return after;
     },
 
     listKnowledgeSources,
-    /** Loads every knowledge source again. Also runs once a day from `runScheduled`. */
-    syncKnowledge,
+    /** Loads every knowledge source again. Admins only (the "settings" permission). Also runs once a day from `runScheduled`. */
+    async syncKnowledge(input: { actorId: string; context?: RequestContext | null }) {
+      await ctx.authorize(input?.actorId, "settings", input?.context);
+      const result = await syncKnowledge();
+      await ctx.audit({
+        agentId: input.actorId,
+        action: "settings.knowledge_synced",
+        targetType: "setting",
+        targetId: "knowledge",
+        data: { sources: result.sources.map((r) => ({ id: r.id, articles: r.articles ?? null, failed: Boolean(r.error) })) },
+        context: input.context,
+      });
+      return result;
+    },
 
     /** Drafts a reply now, for teams that turned drafting on arrival off. */
-    async draft(input: { ticketId: string }): Promise<Suggestion> {
+    async draft(input: { ticketId: string; actorId: string; context?: RequestContext | null }): Promise<Suggestion> {
+      await ctx.authorize(input.actorId, "copilot", input.context);
       const { ticket, messages, settings } = await loadTicket(input.ticketId);
       const latest = [...messages].reverse().find((m) => m.kind === "inbound");
       if (!latest) throw new SupportError("invalid", "There's no customer message to answer yet.");
@@ -2179,7 +2214,11 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
       suggestionId: string;
       answers: { question: string; answer: string; remember: boolean }[];
       actorId: string;
+      context?: RequestContext | null;
     }): Promise<Suggestion> {
+      await ctx.authorize(input.actorId, "copilot", input.context);
+      // Remembered answers become approved answers.
+      if (input.answers.some((a) => a.remember)) await ctx.authorize(input.actorId, "answers", input.context);
       const { ticket, messages, settings } = await loadTicket(input.ticketId);
       const asked = await store.getSuggestion(input.suggestionId);
       if (!asked || asked.ticketId !== ticket.id) throw new SupportError("not_found", "This suggestion no longer exists.");
@@ -2210,12 +2249,22 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
         );
       }
       await store.closeSuggestions(ticket.id, "stale", at);
+      await ctx.audit({
+        agentId: input.actorId,
+        action: "questions.answered",
+        targetType: "suggestion",
+        targetId: asked.id,
+        ticketId: ticket.id,
+        data: { answered: answers.length, remembered: answers.filter((a) => a.remember).length },
+        context: input.context,
+      });
       // Asked for by an agent, so it is theirs to send.
       return keepSuggestion(ticket.id, latest.id, draft, { topic: insight?.topic ?? null, language: insight?.language ?? null });
     },
 
     /** Rewrites what's in the reply box. `language` is for "translate": defaults to the customer's. */
-    async refine(input: { ticketId: string; text: string; instruction: RefineInstruction; language?: string }): Promise<{ text: string }> {
+    async refine(input: { ticketId: string; text: string; instruction: RefineInstruction; language?: string; actorId: string; context?: RequestContext | null }): Promise<{ text: string }> {
+      await ctx.authorize(input.actorId, "copilot", input.context);
       const text = input.text.trim();
       if (!text) throw new SupportError("invalid", "Write something first.");
       const custom = typeof input.instruction === "object" ? input.instruction.custom.trim().slice(0, 2000) : null;
@@ -2254,7 +2303,8 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
     },
 
     /** Turns an agent's rough notes into the reply. The notes decide what's said; knowledge fills in how. */
-    async writeUp(input: { ticketId: string; notes: string }): Promise<{ text: string }> {
+    async writeUp(input: { ticketId: string; notes: string; actorId: string; context?: RequestContext | null }): Promise<{ text: string }> {
+      await ctx.authorize(input.actorId, "copilot", input.context);
       const notes = input.notes.trim();
       if (!notes) throw new SupportError("invalid", "Write a few notes first.");
       const { ticket, messages, settings, channel } = await loadTicket(input.ticketId);
@@ -2302,7 +2352,8 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * and nowhere else: it is never stored. `language` (BCP-47) is a hint for `transcriptionOptions`;
      * without one, the provider detects the language.
      */
-    async transcribe(input: { audio: Uint8Array | ArrayBuffer | Blob; language?: string }): Promise<{ text: string; language: string | null }> {
+    async transcribe(input: { audio: Uint8Array | ArrayBuffer | Blob; language?: string; actorId: string; context?: RequestContext | null }): Promise<{ text: string; language: string | null }> {
+      await ctx.authorize(input.actorId, "copilot", input.context);
       if (!options.transcriptionModel) throw new SupportError("invalid", "Voice needs a transcription model.");
       const audio = input.audio instanceof Uint8Array ? input.audio : new Uint8Array(input.audio instanceof ArrayBuffer ? input.audio : await input.audio.arrayBuffer());
       if (!audio.byteLength) throw new SupportError("invalid", "The recording is empty.");
@@ -2326,7 +2377,8 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * A reply an agent wrote, as an answer anyone on the team can reuse: a title, and the text
      * with this customer's details taken out. The agent reviews both before saving.
      */
-    async generaliseAnswer(input: { ticketId: string; text: string }): Promise<{ title: string; text: string; language: string | null }> {
+    async generaliseAnswer(input: { ticketId: string; text: string; actorId: string; context?: RequestContext | null }): Promise<{ title: string; text: string; language: string | null }> {
+      await ctx.authorize(input.actorId, "answers", input.context);
       const text = input.text.trim();
       if (!text) throw new SupportError("invalid", "There's no reply to save.");
       const { ticket, messages } = await loadTicket(input.ticketId);
@@ -2366,7 +2418,9 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
       ticketId?: string | null;
       gapId?: string | null;
       actorId: string;
+      context?: RequestContext | null;
     }): Promise<ApprovedAnswer> {
+      await ctx.authorize(input.actorId, "answers", input.context);
       const title = oneLine(input.title, 200);
       const text = input.text.trim();
       const language = input.language?.trim() || null;
@@ -2375,16 +2429,31 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
       if (text.length > 10_000) throw new SupportError("too_large", "Keep an approved answer under 10,000 characters.");
       if (language && !LANGUAGE.test(language)) throw new SupportError("invalid", "Use a language code such as en or pt-BR.");
       const at = ctx.now();
+      const before = input.id ? await store.getAnswer(input.id) : null;
       const saved = input.id
         ? await store.updateAnswer(input.id, { title, text, language }, at)
         : await store.insertAnswer({ title, text, language, ticketId: input.ticketId ?? null, createdBy: input.actorId }, at);
       if (!saved) throw new SupportError("not_found", "This answer no longer exists.");
       if (input.gapId) await store.setGapStatus(input.gapId, "resolved", input.actorId, at);
+      const shape = (a: ApprovedAnswer) => ({ title: a.title, text: a.text, language: a.language });
+      await ctx.audit({
+        agentId: input.actorId,
+        action: before ? "answer.updated" : "answer.created",
+        targetType: "answer",
+        targetId: saved.id,
+        ticketId: saved.ticketId,
+        data: before ? changes(shape(before), shape(saved), ["text"]) : { title: saved.title, language: saved.language, characters: saved.text.length, ...(input.gapId ? { gapId: input.gapId } : {}) },
+        context: input.context,
+      });
       return saved;
     },
 
-    async deleteApprovedAnswer(id: string) {
+    /** Admins only (the "delete" permission). */
+    async deleteApprovedAnswer(id: string, actorId: string, context?: RequestContext | null) {
+      await ctx.authorize(actorId, "delete", context);
+      const answer = await store.getAnswer(id);
       await store.deleteAnswer(id);
+      if (answer) await ctx.audit({ agentId: actorId, action: "answer.deleted", targetType: "answer", targetId: id, data: { title: answer.title, language: answer.language }, context });
     },
 
     /** Rules the team's own edits suggest for the guidance, waiting for a decision. */
@@ -2403,10 +2472,12 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
     },
 
     /** Accepting adds the rule (as proposed, or as the agent reworded it) to the guidance. Dismissing keeps it from being proposed again. */
-    async decideGuidanceSuggestion(input: { id: string; accept: boolean; rule?: string; actorId: string }): Promise<EditableAiSettings> {
+    async decideGuidanceSuggestion(input: { id: string; accept: boolean; rule?: string; actorId: string; context?: RequestContext | null }): Promise<EditableAiSettings> {
+      await ctx.authorize(input.actorId, "settings", input.context);
       const at = ctx.now();
       if (!input.accept) {
         await store.decideGuidanceSuggestion(input.id, { status: "dismissed", decidedBy: input.actorId }, at);
+        await ctx.audit({ agentId: input.actorId, action: "settings.guidance", targetType: "setting", targetId: "guidance", data: { suggestionId: input.id, accepted: false }, context: input.context });
         return api.getSettings();
       }
       const pending = (await store.listGuidanceSuggestions({ status: "pending", limit: 40 })).find((s) => s.id === input.id);
@@ -2421,6 +2492,14 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
         throw new SupportError("not_found", "This suggestion was already decided.");
       }
       await store.updateSettings({ guidance: next });
+      await ctx.audit({
+        agentId: input.actorId,
+        action: "settings.guidance",
+        targetType: "setting",
+        targetId: "guidance",
+        data: { suggestionId: input.id, accepted: true, rule, guidance: { from: { characters: guidance.length }, to: { characters: next.length } } },
+        context: input.context,
+      });
       return api.getSettings();
     },
 
@@ -2429,15 +2508,18 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
       return store.listGaps({ statuses: ["open"] });
     },
 
-    async dismissGap(input: { id: string; actorId: string }) {
+    async dismissGap(input: { id: string; actorId: string; context?: RequestContext | null }) {
+      await ctx.authorize(input.actorId, "copilot", input.context);
       await store.setGapStatus(input.id, "dismissed", input.actorId, ctx.now());
+      await ctx.audit({ agentId: input.actorId, action: "gap.dismissed", targetType: "gap", targetId: input.id, context: input.context });
     },
 
     /**
      * A help article in Markdown, written from how your agents answered: the tickets of a gap, or
      * up to six tickets you choose. Yours to copy into your docs, or to save as an approved answer.
      */
-    async draftArticle(input: { gapId: string } | { ticketIds: string[] }): Promise<{ title: string; markdown: string }> {
+    async draftArticle(input: ({ gapId: string } | { ticketIds: string[] }) & { actorId: string; context?: RequestContext | null }): Promise<{ title: string; markdown: string }> {
+      await ctx.authorize(input.actorId, "copilot", input.context);
       let theme: string | null = null;
       let ticketIds: string[];
       if ("gapId" in input) {
@@ -2497,13 +2579,17 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * Stops, or lets, Copilot run a lookup on its own while drafting. Agents can still run it from
      * the ticket. An action that needs approval has nothing to switch: how it runs is set in code.
      */
-    async setActionEnabled(input: { name: string; enabled: boolean }): Promise<ActionSetting[]> {
+    async setActionEnabled(input: { name: string; enabled: boolean; actorId: string; context?: RequestContext | null }): Promise<ActionSetting[]> {
+      await ctx.authorize(input.actorId, "settings", input.context);
       const item = (await prepared()).find((p) => p.action.name === input.name);
       if (!item) throw new SupportError("not_found", "This action is no longer set up.");
       if (item.approval !== "never") throw new SupportError("invalid", "This action always asks for approval. That's set in your code.");
       const { disabledActions } = await store.getSettings();
       const next = disabledActions.filter((name) => name !== input.name && declared.some((a) => a.name === name));
       await store.updateSettings({ disabledActions: input.enabled ? next : [...next, input.name] });
+      if (disabledActions.includes(input.name) === input.enabled) {
+        await ctx.audit({ agentId: input.actorId, action: "settings.action", targetType: "action", targetId: input.name, data: { enabled: { from: !input.enabled, to: input.enabled } }, context: input.context });
+      }
       return api.listActions();
     },
 
@@ -2524,10 +2610,11 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * `text` is what's in the reply box. When the agent changed the proposed inputs, it comes back
      * rewritten to say what was actually done.
      */
-    async runAction(input: { ticketId: string; action: string; input: unknown; actorId: string; suggestionId?: string | null; text?: string }): Promise<{ run: ActionRun; text: string | null }> {
+    async runAction(input: { ticketId: string; action: string; input: unknown; actorId: string; suggestionId?: string | null; text?: string; context?: RequestContext | null }): Promise<{ run: ActionRun; text: string | null }> {
+      if (!input.actorId) throw new SupportError("forbidden", "An action needs an agent to approve it.");
+      await ctx.authorize(input.actorId, "actions", input.context);
       const ticket = await ctx.store.getTicket(input.ticketId);
       if (!ticket) throw new SupportError("not_found", "Ticket not found");
-      if (!input.actorId) throw new SupportError("forbidden", "An action needs an agent to approve it.");
       if (!ticket.customerId) throw new SupportError("invalid", "Link this ticket to a customer before you run an action.");
       const kit = await actionsFor(ticket);
       const item = kit?.usable.find((u) => u.action.name === input.action);
@@ -2573,6 +2660,15 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
         actorId: input.actorId,
         data: { runId: run.id, action: run.action, title: run.title, status: run.status, summary: run.summary, input: run.input, trigger: run.trigger },
       });
+      await ctx.audit({
+        agentId: input.actorId,
+        action: "action.run",
+        targetType: "action",
+        targetId: run.action,
+        ticketId: ticket.id,
+        data: { runId: run.id, status: run.status, trigger: run.trigger, suggestionId: run.suggestionId, input: run.input },
+        context: input.context,
+      });
 
       let text: string | null = null;
       if (suggestion && proposal) {
@@ -2599,7 +2695,8 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * An agent skips a proposed action. `text` is what's in the reply box: it comes back rewritten
      * so it no longer says the action was done.
      */
-    async declineAction(input: { ticketId: string; suggestionId: string; action: string; actorId: string; text?: string }): Promise<{ text: string | null }> {
+    async declineAction(input: { ticketId: string; suggestionId: string; action: string; actorId: string; text?: string; context?: RequestContext | null }): Promise<{ text: string | null }> {
+      await ctx.authorize(input.actorId, "actions", input.context);
       const ticket = await ctx.store.getTicket(input.ticketId);
       const suggestion = await store.getSuggestion(input.suggestionId);
       const proposal = suggestion?.actions.find((a) => a.name === input.action);
@@ -2612,6 +2709,7 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
         suggestion.id,
         suggestion.actions.map((a) => (a.name === proposal.name ? { ...a, declined: true } : a))
       );
+      await ctx.audit({ agentId: input.actorId, action: "action.declined", targetType: "action", targetId: proposal.name, ticketId: ticket.id, data: { suggestionId: suggestion.id }, context: input.context });
       const text = input.text?.trim()
         ? await reviseReply(
             ticket,
@@ -2674,33 +2772,47 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
     },
 
     /**
-     * The kill switch and the team's thresholds. Any agent can stop Autopilot: nothing more is
-     * sent, held replies included. Starting it again and changing thresholds need `canManage`.
-     * Thresholds can only be stricter than the ones in code; null goes back to those.
+     * The kill switch and the team's thresholds. Any agent can stop Autopilot (the "brakes"
+     * permission): nothing more is sent, held replies included. Starting it again and changing
+     * thresholds need the "autopilot" permission and `canManage`. Thresholds can only be stricter
+     * than the ones in code; null goes back to those.
      */
-    async setAutopilot(input: { stopped?: boolean; minDrafts?: number | null; minRate?: number | null; actorId: string }): Promise<AutopilotOverview> {
+    async setAutopilot(input: { stopped?: boolean; minDrafts?: number | null; minRate?: number | null; actorId: string; context?: RequestContext | null }): Promise<AutopilotOverview> {
       const config = requirePilot();
       if (!input.actorId) throw new SupportError("forbidden", "Autopilot needs to know who is deciding.");
+      await ctx.authorize(input.actorId, "brakes", input.context);
       const patch: Partial<AiSettings> = {};
+      const before = await store.getSettings();
       if (input.stopped === true) {
-        if (!(await store.getSettings()).autopilotStoppedAt) Object.assign(patch, { autopilotStoppedAt: ctx.now(), autopilotStoppedBy: input.actorId });
+        if (!before.autopilotStoppedAt) Object.assign(patch, { autopilotStoppedAt: ctx.now(), autopilotStoppedBy: input.actorId });
       } else if (input.stopped === false) {
-        await requireManager(input.actorId);
+        await requireManager(input.actorId, input.context);
         Object.assign(patch, { autopilotStoppedAt: null, autopilotStoppedBy: null });
       }
       if (input.minDrafts !== undefined) {
-        await requireManager(input.actorId);
+        await requireManager(input.actorId, input.context);
         const value = input.minDrafts === null ? null : Math.round(input.minDrafts);
         if (value !== null && (!(value >= config.minDrafts) || value > 1000)) throw new SupportError("invalid", `Ask for at least ${config.minDrafts} drafts. Fewer isn't enough evidence.`);
         patch.autopilotMinDrafts = value;
       }
       if (input.minRate !== undefined) {
-        await requireManager(input.actorId);
+        await requireManager(input.actorId, input.context);
         const value = input.minRate;
         if (value !== null && (!(value >= config.minRate) || value > 1)) throw new SupportError("invalid", `Ask for at least ${Math.round(config.minRate * 100)}%. The bar can be raised, not lowered.`);
         patch.autopilotMinRate = value;
       }
-      if (Object.keys(patch).length) await store.updateSettings(patch);
+      if (Object.keys(patch).length) {
+        await store.updateSettings(patch);
+        const view = (settings: Partial<AiSettings>) => ({
+          stopped: Boolean(settings.autopilotStoppedAt),
+          minDrafts: settings.autopilotMinDrafts ?? null,
+          minRate: settings.autopilotMinRate ?? null,
+        });
+        const changed = changes(view(before), view({ ...before, ...patch }));
+        if (Object.keys(changed).length) {
+          await ctx.audit({ agentId: input.actorId, action: "settings.autopilot", targetType: "setting", targetId: "autopilot", data: changed, context: input.context });
+        }
+      }
       return api.getAutopilot();
     },
 
@@ -2710,23 +2822,39 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * otherwise. Who switched it on, and when, is kept. Deciding on a paused topic, either way,
      * is the review of its flagged replies. Any agent can switch a topic off.
      */
-    async setAutopilotTopic(input: { topic: string; on: boolean; mode?: AutopilotMode; actorId: string }): Promise<AutopilotOverview> {
+    async setAutopilotTopic(input: { topic: string; on: boolean; mode?: AutopilotMode; actorId: string; context?: RequestContext | null }): Promise<AutopilotOverview> {
       requirePilot();
       if (!input.actorId) throw new SupportError("forbidden", "Autopilot needs to know who is deciding.");
+      await ctx.authorize(input.actorId, input.on ? "autopilot" : "brakes", input.context);
       const settings = await store.getSettings();
       if (!settings.topics.includes(input.topic)) throw new SupportError("invalid", "Choose one of your topics.");
       if (input.mode !== undefined && input.mode !== "hold" && input.mode !== "immediate") throw new SupportError("invalid", "Choose how replies are sent.");
       const now = ctx.now();
       const current = (await store.listAutopilotTopics()).find((t) => t.topic === input.topic) ?? null;
       const mode = input.mode ?? current?.mode ?? "hold";
+      const recordTopic = (to: { status: string; mode: string }) =>
+        ctx.audit({
+          agentId: input.actorId,
+          action: "settings.autopilot_topic",
+          targetType: "topic",
+          targetId: input.topic,
+          data: changes({ status: current?.status ?? "off", mode: current?.mode ?? null }, to),
+          context: input.context,
+        });
       if (!input.on) {
         if (current?.status === "paused") await store.reviewFlags(input.topic, now);
-        if (current && current.status !== "off") await store.saveAutopilotTopic({ ...current, status: "off", pausedAt: null, pauseReason: null });
+        if (current && current.status !== "off") {
+          await store.saveAutopilotTopic({ ...current, status: "off", pausedAt: null, pauseReason: null });
+          await recordTopic({ status: "off", mode: current.mode });
+        }
         return api.getAutopilot();
       }
-      await requireManager(input.actorId);
+      await requireManager(input.actorId, input.context);
       if (current?.status === "on") {
-        if (current.mode !== mode) await store.saveAutopilotTopic({ ...current, mode });
+        if (current.mode !== mode) {
+          await store.saveAutopilotTopic({ ...current, mode });
+          await recordTopic({ status: "on", mode });
+        }
         return api.getAutopilot();
       }
       if (current?.status === "paused") await store.reviewFlags(input.topic, now);
@@ -2739,6 +2867,7 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
         );
       }
       await store.saveAutopilotTopic({ topic: input.topic, mode, status: "on", enabledBy: input.actorId, enabledAt: now, pausedAt: null, pauseReason: null });
+      await recordTopic({ status: "on", mode });
       return api.getAutopilot();
     },
 
@@ -2774,10 +2903,13 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * An agent stops a held reply before it goes out. It stays on the ticket as an ordinary
      * suggestion to edit, send or discard.
      */
-    async holdAutopilotReply(input: { suggestionId: string; actorId: string }) {
+    async holdAutopilotReply(input: { suggestionId: string; actorId: string; context?: RequestContext | null }) {
       requirePilot();
+      await ctx.authorize(input.actorId, "brakes", input.context);
       if (!(await store.claimHeldSuggestion(input.suggestionId, ctx.now()))) throw new SupportError("invalid", "This reply is no longer waiting. Reload the ticket.");
       await store.setSuggestionAutopilot(input.suggestionId, { autopilot: "cancelled", autopilotBlock: "held_back", sendAt: null });
+      const held = await store.getSuggestion(input.suggestionId);
+      await ctx.audit({ agentId: input.actorId, action: "autopilot.reply_held", targetType: "suggestion", targetId: input.suggestionId, ticketId: held?.ticketId ?? null, data: { topic: held?.topic ?? null }, context: input.context });
     },
 
     /**
@@ -2785,9 +2917,10 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * until someone with permission resumes it; the ticket goes back to open; and the question is
      * filed with the next daily review as a gap in what Copilot knows.
      */
-    async flagAutopilotReply(input: { suggestionId: string; actorId: string; note?: string }) {
+    async flagAutopilotReply(input: { suggestionId: string; actorId: string; note?: string; context?: RequestContext | null }) {
       requirePilot();
       if (!input.actorId) throw new SupportError("forbidden", "A flag needs to know who raised it.");
+      await ctx.authorize(input.actorId, "brakes", input.context);
       const suggestion = await store.getSuggestion(input.suggestionId);
       if (!suggestion || suggestion.autopilot !== "sent") throw new SupportError("invalid", "Only replies Autopilot sent can be flagged.");
       const at = ctx.now();
@@ -2801,6 +2934,15 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
         actorId: input.actorId,
         data: { messageId: suggestion.sentMessageId, suggestionId: suggestion.id, topic: suggestion.topic, note },
         createdAt: at,
+      });
+      await ctx.audit({
+        agentId: input.actorId,
+        action: "autopilot.reply_flagged",
+        targetType: "message",
+        targetId: suggestion.sentMessageId,
+        ticketId: suggestion.ticketId,
+        data: { suggestionId: suggestion.id, topic: suggestion.topic, note },
+        context: input.context,
       });
       const ticket = await ctx.store.getTicket(suggestion.ticketId);
       // The customer holds a wrong answer: the ticket is a person's again.
@@ -2894,12 +3036,14 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
     },
 
     /** An agent has seen a spike: it leaves the inbox and stays on the dashboard, with their name on it. */
-    async acknowledgeSpike(input: { id: string; actorId: string }): Promise<SpikeView> {
+    async acknowledgeSpike(input: { id: string; actorId: string; context?: RequestContext | null }): Promise<SpikeView> {
       if (!input.actorId) throw new SupportError("forbidden", "Acknowledging a spike needs to know who did.");
+      await ctx.authorize(input.actorId, "copilot", input.context);
       const spike = await store.getSpike(input.id);
       if (!spike) throw new SupportError("not_found", "That spike doesn't exist.");
       // Acknowledged twice, by two agents: the first one stands.
       await store.acknowledgeSpike(spike.id, input.actorId, ctx.now());
+      if (!spike.acknowledgedAt) await ctx.audit({ agentId: input.actorId, action: "spike.acknowledged", targetType: "spike", targetId: spike.id, data: { topic: spike.topic }, context: input.context });
       return spikeView((await store.getSpike(spike.id))!);
     },
 
@@ -2911,7 +3055,8 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * them their payouts are failing"): written from the customer's account facts and your
      * knowledge, with its sources. The agent reads and sends it; nothing is sent here.
      */
-    async draftOpening(input: { intent: string; customerId?: string | null; contactId?: string | null; channelId?: string }): Promise<{ subject: string; text: string; sources: SuggestionSource[] }> {
+    async draftOpening(input: { intent: string; customerId?: string | null; contactId?: string | null; channelId?: string; actorId: string; context?: RequestContext | null }): Promise<{ subject: string; text: string; sources: SuggestionSource[] }> {
+      await ctx.authorize(input.actorId, "start", input.context);
       const intent = input.intent.trim().slice(0, 2000);
       if (!intent) throw new SupportError("invalid", "Say what the message should tell them.");
       const contact = input.contactId ? await ctx.store.getContact(input.contactId) : null;
@@ -2947,8 +3092,9 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * from the support address and its ticket opens, assigned to the agent. Two agents sending the
      * same proposal send it once.
      */
-    async sendOutreach(input: { id: string; actorId: string; subject?: string; text?: string }): Promise<{ ticketId: string }> {
+    async sendOutreach(input: { id: string; actorId: string; subject?: string; text?: string; context?: RequestContext | null }): Promise<{ ticketId: string }> {
       if (!input.actorId) throw new SupportError("forbidden", "Sending needs to know who approved it.");
+      await ctx.authorize(input.actorId, "outreach", input.context);
       const row = await store.getOutreach(input.id);
       if (!row || row.spikeId) throw new SupportError("not_found", "That message doesn't exist.");
       if (row.status === "failed" && row.ticketId) throw new SupportError("invalid", "It couldn't be delivered. Retry it from its ticket.");
@@ -2961,23 +3107,36 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
       const outcome = await deliverOutreach({ ...row, text, subject: subject || row.title }, input.actorId);
       const after = await store.getOutreach(row.id);
       if (outcome !== "sent" && !after?.ticketId) throw new SupportError("invalid", after?.lastError ?? "The message could not be sent.");
+      await ctx.audit({
+        agentId: input.actorId,
+        action: "outreach.sent",
+        targetType: "outreach",
+        targetId: row.id,
+        ticketId: after!.ticketId,
+        data: { kind: row.kind, edited: text !== (row.text ?? "").trim(), delivered: outcome === "sent" },
+        context: input.context,
+      });
       return { ticketId: after!.ticketId! };
     },
 
     /** An agent says no to a proposed message. The customer isn't written to about this kind again within the window. */
-    async dismissOutreach(input: { id: string; actorId: string }) {
+    async dismissOutreach(input: { id: string; actorId: string; context?: RequestContext | null }) {
       if (!input.actorId) throw new SupportError("forbidden", "Dismissing needs to know who decided.");
+      await ctx.authorize(input.actorId, "outreach", input.context);
       const moved = await store.moveOutreach(input.id, ["drafting", "pending", "held", "failed"], { status: "dismissed", sendAt: null, decidedBy: input.actorId, decidedAt: ctx.now() });
       if (!moved) throw new SupportError("invalid", "This message was already sent or dismissed.");
+      await ctx.audit({ agentId: input.actorId, action: "outreach.dismissed", targetType: "outreach", targetId: input.id, context: input.context });
     },
 
     /** Stops a message that was about to send on its own. It stays in the queue for an agent. */
-    async holdOutreach(input: { id: string; actorId: string }) {
+    async holdOutreach(input: { id: string; actorId: string; context?: RequestContext | null }) {
       if (!input.actorId) throw new SupportError("forbidden", "Stopping a message needs to know who did.");
+      await ctx.authorize(input.actorId, "brakes", input.context);
       const row = await store.getOutreach(input.id);
       if (!row || row.spikeId) throw new SupportError("not_found", "That message doesn't exist.");
       const moved = await store.moveOutreach(row.id, ["held"], { status: "pending", sendAt: null, autoBlock: "held_back" });
       if (!moved) throw new SupportError("invalid", "It has already been sent, or someone else stopped it.");
+      await ctx.audit({ agentId: input.actorId, action: "outreach.held", targetType: "outreach", targetId: row.id, data: { kind: row.kind }, context: input.context });
     },
 
     /**
@@ -2985,14 +3144,16 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * sending on its own at once, until someone with permission resumes it, and the ticket goes
      * back to open: the customer holds a wrong message, so a person follows up.
      */
-    async flagOutreach(input: { id: string; actorId: string; note?: string }) {
+    async flagOutreach(input: { id: string; actorId: string; note?: string; context?: RequestContext | null }) {
       if (!input.actorId) throw new SupportError("forbidden", "A flag needs to know who raised it.");
+      await ctx.authorize(input.actorId, "brakes", input.context);
       const row = await store.getOutreach(input.id);
       if (!row || row.spikeId || row.status !== "sent" || !row.auto) throw new SupportError("invalid", "Only messages that went out on their own can be flagged.");
       const at = ctx.now();
       const note = oneLine(input.note ?? "", 300) || null;
       // Flagged twice, by a double click or by two agents: the first one stands.
       if (!(await store.flagOutreach(row.id, { by: input.actorId, note }, at))) return;
+      await ctx.audit({ agentId: input.actorId, action: "outreach.flagged", targetType: "outreach", targetId: row.id, ticketId: row.ticketId, data: { kind: row.kind, note }, context: input.context });
       await pauseKind(row.kind, "flagged", at);
       // What was about to go out waits for an agent instead.
       for (const held of await store.listOutreach({ kind: row.kind, statuses: ["held"], limit: 100 })) {
@@ -3047,9 +3208,12 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * the kind's track record meets the thresholds, the same way a topic earns Autopilot. Deciding
      * on a paused kind, either way, is the review of its flagged messages.
      */
-    async setOutreachKind(input: { kind: string; on: boolean; actorId: string }): Promise<OutreachOverview> {
+    async setOutreachKind(input: { kind: string; on: boolean; actorId: string; context?: RequestContext | null }): Promise<OutreachOverview> {
       if (!proactive || proactive.autoSend === false) throw new SupportError("invalid", "Sending outreach automatically isn't set up.");
-      await requireManager(input.actorId);
+      if (!input.actorId) throw new SupportError("forbidden", "Autopilot needs to know who is deciding.");
+      // Switching off is a brake any agent may pull; switching on is the "autopilot" permission.
+      await ctx.authorize(input.actorId, input.on ? "autopilot" : "brakes", input.context);
+      if (pilot?.canManage && !(await pilot.canManage(input.actorId))) throw new SupportError("forbidden", "You don't have permission to change Autopilot.");
       const now = ctx.now();
       const current = (await store.listOutreachKinds()).find((k) => k.kind === input.kind) ?? null;
       if (current?.status === "paused") await store.reviewOutreachFlags(input.kind, now);
@@ -3062,7 +3226,13 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
           );
         }
         await store.saveOutreachKind({ kind: input.kind, status: "on", enabledBy: input.actorId, enabledAt: now, pausedAt: null, pauseReason: null });
+        if (current?.status !== "on") {
+          await ctx.audit({ agentId: input.actorId, action: "settings.outreach_kind", targetType: "kind", targetId: input.kind, data: { status: { from: current?.status ?? "off", to: "on" } }, context: input.context });
+        }
       } else if (current) {
+        if (current.status !== "off") {
+          await ctx.audit({ agentId: input.actorId, action: "settings.outreach_kind", targetType: "kind", targetId: input.kind, data: { status: { from: current.status, to: "off" } }, context: input.context });
+        }
         await store.saveOutreachKind({ ...current, status: "off", pausedAt: null, pauseReason: null });
         // What was about to go out waits for an agent instead.
         for (const row of await store.listOutreach({ kind: input.kind, statuses: ["held"], limit: 100 })) {
@@ -3076,14 +3246,16 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * Who an incident message would go to: one person at each customer who wrote in about the
      * spike's topic while it lasted, and who is left out and why. Nothing is sent.
      */
-    async previewBroadcast(input: { spikeId: string }): Promise<BroadcastPreview> {
+    async previewBroadcast(input: { spikeId: string; actorId: string; context?: RequestContext | null }): Promise<BroadcastPreview> {
+      await ctx.authorize(input.actorId, "broadcast", input.context);
       const spike = await acknowledgedSpike(input.spikeId);
       const { channel, recipients, skipped } = await broadcastRecipients(spike);
       return { spikeId: spike.id, topic: spike.topic, channel: channel ? { id: channel.id, kind: channel.kind } : null, recipients, skipped };
     },
 
     /** Drafts an incident message from one line of intent, with {name} and {company} where each customer's go. */
-    async draftBroadcast(input: { spikeId: string; intent: string }): Promise<{ subject: string; text: string; sources: SuggestionSource[] }> {
+    async draftBroadcast(input: { spikeId: string; intent: string; actorId: string; context?: RequestContext | null }): Promise<{ subject: string; text: string; sources: SuggestionSource[] }> {
+      await ctx.authorize(input.actorId, "broadcast", input.context);
       const intent = input.intent.trim().slice(0, 2000);
       if (!intent) throw new SupportError("invalid", "Say what the message should tell them.");
       const spike = await acknowledgedSpike(input.spikeId);
@@ -3098,8 +3270,9 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
      * this spike is left out, so approving twice sends once. The first messages go out now; a long
      * list finishes on the next scheduled runs.
      */
-    async sendBroadcast(input: { spikeId: string; subject: string; text: string; actorId: string }): Promise<{ recipients: number; sent: number; queued: number; failed: number }> {
+    async sendBroadcast(input: { spikeId: string; subject: string; text: string; actorId: string; context?: RequestContext | null }): Promise<{ recipients: number; sent: number; queued: number; failed: number }> {
       if (!input.actorId) throw new SupportError("forbidden", "A broadcast needs to know who approved it.");
+      await ctx.authorize(input.actorId, "broadcast", input.context);
       const text = input.text.trim();
       const subject = input.subject.replace(/\s+/g, " ").trim();
       if (!text) throw new SupportError("invalid", "Write a message first.");
@@ -3140,15 +3313,20 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
         if ((await deliverOutreach(row, input.actorId)) === "sent") outcome.sent++;
         else outcome.failed++;
       }
+      await ctx.audit({ agentId: input.actorId, action: "broadcast.sent", targetType: "spike", targetId: spike.id, data: { topic: spike.topic, subject, ...outcome }, context: input.context });
       return outcome;
     },
 
-    async discardSuggestion(id: string) {
+    async discardSuggestion(id: string, actorId: string, context?: RequestContext | null) {
+      await ctx.authorize(actorId, "copilot", context);
+      const suggestion = await store.getSuggestion(id);
       await store.decideSuggestion(id, { status: "discarded" }, ctx.now());
+      if (suggestion) await ctx.audit({ agentId: actorId, action: "suggestion.discarded", targetType: "suggestion", targetId: id, ticketId: suggestion.ticketId, context });
     },
 
     /** An agent corrects the topic or urgency. Copilot keeps their choice on later messages. */
-    async setInsight(input: { ticketId: string; actorId: string; topic?: string; urgency?: Urgency }): Promise<TicketInsight | null> {
+    async setInsight(input: { ticketId: string; actorId: string; topic?: string; urgency?: Urgency; context?: RequestContext | null }): Promise<TicketInsight | null> {
+      await ctx.authorize(input.actorId, "copilot", input.context);
       const ticket = await ctx.store.getTicket(input.ticketId);
       if (!ticket) throw new SupportError("not_found", "Ticket not found");
       const current = await store.getInsight(ticket.id);
@@ -3168,6 +3346,7 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
       if (Object.keys(data).length) {
         await store.saveInsight(ticket.id, patch, ctx.now());
         await ctx.store.insertEvent({ ticketId: ticket.id, type: "insight_changed", actorId: input.actorId, data });
+        await ctx.audit({ agentId: input.actorId, action: "insight.changed", targetType: "ticket", targetId: ticket.id, ticketId: ticket.id, data, context: input.context });
       }
       const saved = await store.getInsight(ticket.id);
       return saved ? toInsight(saved) : null;

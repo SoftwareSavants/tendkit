@@ -17,6 +17,7 @@ export default function Upgrading() {
         { id: "see-what-changed", title: "See what changed" },
         { id: "keep-diffs-small", title: "Keep diffs small" },
         { id: "schema-changes", title: "Schema changes" },
+        { id: "roles", title: "Taking roles and the audit log" },
         { id: "follow-ups", title: "Taking follow-ups" },
         { id: "send-later", title: "Taking send later" },
         { id: "reply-from-the-alert", title: "Taking reply from the alert" },
@@ -71,9 +72,50 @@ export default function Upgrading() {
         <code>0012_scheduled_replies.sql</code> for <Link href="/docs/service#send-later">send later</Link> (the{" "}
         <code>support_scheduled_replies</code> table; it ships with the store) and{" "}
         <code>0013_follow_ups.sql</code> for <Link href="/docs/service#follow-ups">follow-ups</Link> (the{" "}
-        <code>support_settings</code> and <code>support_follow_ups</code> tables; it ships with the store). Apply the
-        migration before you deploy the updated code.
+        <code>support_settings</code> and <code>support_follow_ups</code> tables; it ships with the store) and{" "}
+        <code>0014_audit.sql</code> for the <Link href="/docs/roles#audit-log">audit log</Link> (the{" "}
+        <code>support_audit</code> table, a trigger that refuses updates to it, and an <code>audit</code> column on{" "}
+        <code>support_settings</code>; it ships with the store). Apply the migration before you deploy the updated code.
       </p>
+
+      <H2 id="roles">Taking roles and the audit log</H2>
+      <p>
+        Apply <code>0014_audit.sql</code> and take the new core files <code>roles.ts</code> and <code>audit.ts</code> (the{" "}
+        <code>support</code> item), which <code>service.ts</code> and the store import. An agent your directory returns
+        without a <code>role</code> is an admin, so nothing changes for your team until you set roles. Until the
+        migration runs, actions still work and each entry that couldn&apos;t be written is logged. Check these:
+      </p>
+      <ul>
+        <li>
+          <strong>Your directory.</strong> Return <code>role</code> on each agent: <code>&quot;admin&quot;</code>,{" "}
+          <code>&quot;agent&quot;</code> or <code>&quot;viewer&quot;</code>. See{" "}
+          <Link href="/docs/roles#set-roles">Set roles</Link>.
+        </li>
+        <li>
+          <strong>Your own <code>SupportStore</code>.</strong> Add the methods under &quot;Audit log&quot; in{" "}
+          <code>store.ts</code>: <code>insertAudit</code>, <code>insertAuditView</code>, <code>listAudit</code>,{" "}
+          <code>deleteAudit</code>, <code>getAuditSettings</code> and <code>saveAuditSettings</code>. Inside{" "}
+          <code>transaction</code>, <code>insertAudit</code> must not undo the change it records when it fails.
+        </li>
+        <li>
+          <strong>Your API, if you don&apos;t use <code>createSupportHandler</code>.</strong> AI writes now take the
+          signed-in agent&apos;s id: <code>actorId</code> on <code>updateSettings</code>, <code>syncKnowledge</code>,{" "}
+          <code>draft</code>, <code>refine</code>, <code>writeUp</code>, <code>transcribe</code>,{" "}
+          <code>generaliseAnswer</code>, <code>draftArticle</code>, <code>setActionEnabled</code>,{" "}
+          <code>draftOpening</code>, <code>previewBroadcast</code> and <code>draftBroadcast</code>, and a second
+          argument on <code>discardSuggestion(id, actorId)</code> and <code>deleteApprovedAnswer(id, actorId)</code>.
+          Pass <code>context: {"{ ip, userAgent }"}</code> to each write, call <code>recordRefusedSignIn</code> where you
+          refuse someone who isn&apos;t on the team, and give your screens <code>access(agent).permissions</code>.
+        </li>
+        <li>
+          <strong>Your screens.</strong> Pass <code>permissions</code> to <code>SupportProvider</code> so a viewer
+          doesn&apos;t see controls the server will refuse, and mount <code>SupportAuditLog</code> for admins.
+        </li>
+        <li>
+          <strong>Your <code>notify</code>.</strong> <code>reply.not_sent</code> has a new reason,{" "}
+          <code>not_allowed</code>: someone whose role can&apos;t reply answered an alert by email.
+        </li>
+      </ul>
 
       <H2 id="follow-ups">Taking follow-ups</H2>
       <p>

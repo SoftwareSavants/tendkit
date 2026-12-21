@@ -6,7 +6,7 @@ import { BookmarkPlus, Loader2, Paperclip, Plus, Sparkles, X } from "lucide-reac
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { useSupport } from "./provider";
+import { useSupport, useCan } from "./provider";
 import type { Address, ApprovedAnswer, FileInfo, TicketDetail } from "./client";
 import { contactLabel, fillPlaceholders, formatBytes } from "./format";
 import { AnswerPicker, ApprovedAnswerDialog, answerOptionId, matchAnswers } from "./memory";
@@ -23,7 +23,10 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
   const queryClient = useQueryClient();
   const ticketId = detail.ticket.id;
   const blocked = detail.replyBlockedReason;
-  const [mode, setMode] = useState<Mode>(blocked ? "note" : "reply");
+  const can = useCan();
+  // A viewer writes notes only, and Copilot is for those who reply.
+  const modes: Mode[] = can("reply") ? ["reply", "note"] : ["note"];
+  const [mode, setMode] = useState<Mode>(blocked || !modes.includes("reply") ? "note" : "reply");
   const [text, setText] = useState("");
   // The box grows with what's in it, up to 60% of the screen, so a whole draft reads and edits in place.
   useLayoutEffect(() => {
@@ -63,7 +66,7 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
   };
 
   // AI, when the client has it: the suggested reply, rewrites of what's in the box, and Undo.
-  const ai = client.ai;
+  const ai = can("copilot") ? client.ai : undefined;
   const suggestion = ai && !blocked ? detail.suggestion ?? null : null;
   const [discarded, setDiscarded] = useState<string | null>(null);
   // A reply Autopilot is holding isn't offered for the box: it goes out by itself unless the agent stops it.
@@ -325,7 +328,7 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
   return (
     <div className={cn("rounded-xl border bg-card", mode === "note" && "border-amber-300/60 dark:border-amber-500/30")}>
       <div className="flex items-center gap-1 border-b px-2 pt-1" role="tablist">
-        {(["reply", "note"] as const).map((m) => (
+        {modes.map((m) => (
           <button
             key={m}
             type="button"

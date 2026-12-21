@@ -290,7 +290,8 @@
       "save": "Save changes",
       "saved": "Saved",
       "selfServe": "Answer customers in the portal",
-      "selfServeHelp": "Signed-in customers get instant answers from your knowledge, your approved answers and their own account. What it can't answer becomes a request for your team."
+      "selfServeHelp": "Signed-in customers get instant answers from your knowledge, your approved answers and their own account. What it can't answer becomes a request for your team.",
+      "adminOnly": "Only admins can change these settings."
     },
     "answers": {
       "heading": "Approved answers",
@@ -740,5 +741,138 @@
     "queued": "{count} more are on their way.",
     "failed": "{count} couldn't be delivered. Each has a ticket with the failed message.",
     "close": "Close"
+  },
+  "audit": {
+    "who": "Who",
+    "everyone": "Everyone",
+    "what": "What",
+    "everything": "Everything",
+    "target": "Ticket or item ID",
+    "from": "From",
+    "to": "To",
+    "export": "Export CSV",
+    "exportTruncated": "Exported the newest {rows} entries. Narrow the dates to export the rest.",
+    "when": "When",
+    "details": "Details",
+    "source": "IP address",
+    "empty": "No entries match these filters.",
+    "newer": "Newer",
+    "older": "Older",
+    "byEmail": "{name}, by email",
+    "unknownAgent": "Not on the team ({id})",
+    "none": "none",
+    "characters": "{count} characters",
+    "actors": {
+      "system": "System",
+      "autopilot": "Autopilot",
+      "follow-ups": "Follow-ups"
+    },
+    "groups": {
+      "ticket": "Tickets",
+      "ticket_viewed": "Ticket views",
+      "reply": "Scheduled and held replies",
+      "settings": "Settings",
+      "autopilot": "Autopilot",
+      "outreach": "Outreach",
+      "action": "Actions",
+      "answer": "Approved answers",
+      "access": "Access refused",
+      "audit": "Audit log exports"
+    },
+    "actions": {
+      "ticket": {
+        "viewed": "Viewed a ticket",
+        "replied": "Replied",
+        "noted": "Wrote a note",
+        "assigned": "Assigned a ticket",
+        "status_changed": "Changed a ticket's status",
+        "customer_linked": "Linked a customer",
+        "contact_changed": "Changed a ticket's contact",
+        "started": "Wrote to a customer first",
+        "follow_ups_changed": "Changed a ticket's follow-ups"
+      },
+      "message": {
+        "retried": "Retried a message"
+      },
+      "file": {
+        "uploaded": "Uploaded a file"
+      },
+      "reply": {
+        "scheduled": "Scheduled a reply",
+        "schedule_edited": "Edited a scheduled reply",
+        "schedule_cancelled": "Cancelled a scheduled reply",
+        "sent_now": "Sent a scheduled reply now",
+        "held": "Held a reply as a note"
+      },
+      "follow_up": {
+        "sent": "Sent a follow-up"
+      },
+      "suggestion": {
+        "discarded": "Discarded a suggested reply"
+      },
+      "questions": {
+        "answered": "Answered Copilot's questions"
+      },
+      "insight": {
+        "changed": "Corrected a topic or urgency"
+      },
+      "gap": {
+        "dismissed": "Dismissed a gap"
+      },
+      "answer": {
+        "created": "Saved an approved answer",
+        "updated": "Edited an approved answer",
+        "deleted": "Deleted an approved answer"
+      },
+      "action": {
+        "run": "Ran an action",
+        "declined": "Skipped an action"
+      },
+      "autopilot": {
+        "sent": "Autopilot sent a reply",
+        "reply_held": "Stopped an Autopilot reply",
+        "reply_flagged": "Flagged an Autopilot reply"
+      },
+      "outreach": {
+        "sent": "Sent outreach",
+        "dismissed": "Dismissed outreach",
+        "held": "Stopped outreach",
+        "flagged": "Flagged outreach"
+      },
+      "spike": {
+        "acknowledged": "Acknowledged a spike"
+      },
+      "broadcast": {
+        "sent": "Messaged customers about a spike"
+      },
+      "settings": {
+        "ai": "Changed AI settings",
+        "knowledge_synced": "Synced knowledge",
+        "action": "Turned an action on or off",
+        "guidance": "Decided on a guidance suggestion",
+        "autopilot": "Changed Autopilot",
+        "autopilot_topic": "Changed an Autopilot topic",
+        "outreach_kind": "Changed an outreach kind",
+        "follow_ups": "Changed follow-up settings",
+        "audit": "Changed audit log settings"
+      },
+      "access": {
+        "refused": "Signed in, not on the team",
+        "denied": "Refused by role"
+      },
+      "audit": {
+        "exported": "Exported the audit log"
+      }
+    },
+    "settings": {
+      "heading": "Audit log settings",
+      "retention": "Keep entries for",
+      "retentionHelp": "Older entries are deleted once a day. From 30 to 3,650 days.",
+      "days": "days",
+      "views": "Record ticket views",
+      "viewsHelp": "One entry per agent per ticket every 30 minutes.",
+      "save": "Save",
+      "saved": "Saved"
+    }
   }
 }

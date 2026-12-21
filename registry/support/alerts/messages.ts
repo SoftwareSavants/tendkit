@@ -152,6 +152,7 @@ const en: AlertMessages = {
     wrong_sender: "It came from {from}, not the address this alert was sent to. If it was you, send it from that address.",
     unverified: "It couldn't be verified as sent from your address. If it was you, reply from the ticket instead.",
     expired: "This alert is more than 30 days old. Reply from the ticket instead.",
+    not_allowed: "Your role in the inbox doesn't allow this. Ask an admin if you need it.",
   },
   scheduledReasons: {
     customer_wrote: "The customer wrote after you scheduled it. Read what they added, then reply.",
@@ -233,6 +234,7 @@ export const alertMessages = {
       wrong_sender: "L'e-mail provenait de {from}, et non de l'adresse à laquelle cette alerte a été envoyée. Si c'était vous, envoyez-le depuis cette adresse.",
       unverified: "Impossible de vérifier que l'e-mail provient bien de votre adresse. Si c'était vous, répondez plutôt depuis le ticket.",
       expired: "Cette alerte date de plus de 30 jours. Répondez plutôt depuis le ticket.",
+      not_allowed: "Votre rôle dans la boîte de réception ne le permet pas. Demandez à un administrateur si vous en avez besoin.",
     },
     scheduledReasons: {
       customer_wrote: "Le client a écrit après que vous l'avez programmée. Lisez ce qu'il a ajouté, puis répondez.",
@@ -312,6 +314,7 @@ export const alertMessages = {
       wrong_sender: "وصلت الرسالة من {from}، وليس من العنوان الذي أُرسل إليه هذا التنبيه. إن كنت أنت من أرسلها، فأرسلها من ذلك العنوان.",
       unverified: "تعذّر التحقق من أن الرسالة أُرسلت من عنوانك. إن كنت أنت من أرسلها، فردّ من التذكرة بدلًا من ذلك.",
       expired: "مضى على هذا التنبيه أكثر من 30 يومًا. ردّ من التذكرة بدلًا من ذلك.",
+      not_allowed: "دورك في صندوق الوارد لا يسمح بذلك. اطلب ذلك من أحد المسؤولين إن احتجت إليه.",
     },
     scheduledReasons: {
       customer_wrote: "كتب العميل بعد أن جدولت الرد. اقرأ ما أضافه ثم ردّ.",

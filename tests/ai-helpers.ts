@@ -126,8 +126,8 @@ export async function setupAi(
       ...overrides.ai,
     }),
   });
-  await support.ai.updateSettings({ guidance: "Never promise a payout date we can't see.", topics: ["payouts", "billing"] });
-  await support.ai.syncKnowledge();
+  await support.ai.updateSettings({ guidance: "Never promise a payout date we can't see.", topics: ["payouts", "billing"], actorId: "agent_a" });
+  await support.ai.syncKnowledge({ actorId: "agent_a" });
   const receive = async (partial: Parameters<typeof inbound>[0] = {}) => {
     const result = await support.ingest("email", { type: "message", message: inbound({ receivedAt: clock, ...partial }) });
     return (result as { ticketId: string }).ticketId;

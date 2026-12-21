@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { OutreachKinds } from "./outreach";
-import { useSupport } from "./provider";
+import { useSupport, useCan } from "./provider";
 import type { ActionSetting, ApprovedAnswer, Gap, GuidanceSuggestion } from "./client";
 import { formatWhen } from "./format";
 import { languageName } from "./ai";
@@ -26,6 +26,8 @@ type Form = { guidance: string; topics: string[]; draftOnArrival: boolean; selfS
  */
 export function SupportAiSettings() {
   const { client, t, locale } = useSupport();
+  // Guidance, topics, the switches and syncing are admin settings; everyone else reads them.
+  const editable = useCan()("settings");
   const queryClient = useQueryClient();
   const ai = client.ai;
   const settings = useQuery({ queryKey: ["support", "ai", "settings"], queryFn: () => ai!.getSettings(), enabled: Boolean(ai) });
@@ -78,6 +80,7 @@ export function SupportAiSettings() {
 
   return (
     <div className="max-w-2xl space-y-6">
+      {!editable && <p className="rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">{t("ai.settings.adminOnly")}</p>}
       <section className="space-y-2">
         <label htmlFor="support-ai-guidance" className="text-sm font-medium">
           {t("ai.settings.guidance")}
@@ -90,6 +93,7 @@ export function SupportAiSettings() {
           onChange={(e) => change({ guidance: e.target.value })}
           placeholder={t("ai.settings.guidancePlaceholder")}
           className="min-h-40"
+          readOnly={!editable}
         />
         <GuidanceSuggestions
           onAccepted={(rule) => {
@@ -110,16 +114,19 @@ export function SupportAiSettings() {
           {form.topics.map((name) => (
             <span key={name} className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-1 text-sm">
               <bdi>{name}</bdi>
-              <button
-                type="button"
-                onClick={() => change({ topics: form.topics.filter((existing) => existing !== name) })}
-                className="text-muted-foreground hover:text-foreground"
-                aria-label={t("ai.settings.removeTopic", { name })}
-              >
-                <X className="size-3.5" />
-              </button>
+              {editable && (
+                <button
+                  type="button"
+                  onClick={() => change({ topics: form.topics.filter((existing) => existing !== name) })}
+                  className="text-muted-foreground hover:text-foreground"
+                  aria-label={t("ai.settings.removeTopic", { name })}
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
             </span>
           ))}
+          {editable && (
           <Input
             id="support-ai-topic"
             value={topic}
@@ -135,6 +142,7 @@ export function SupportAiSettings() {
             placeholder={t("ai.settings.addTopic")}
             className="h-8 w-40"
           />
+          )}
         </div>
       </section>
 
@@ -145,7 +153,7 @@ export function SupportAiSettings() {
           </label>
           <p className="text-sm text-muted-foreground">{t("ai.settings.draftOnArrivalHelp")}</p>
         </div>
-        <Switch id="support-ai-arrival" checked={form.draftOnArrival} onCheckedChange={(checked) => change({ draftOnArrival: Boolean(checked) })} />
+        <Switch id="support-ai-arrival" disabled={!editable} checked={form.draftOnArrival} onCheckedChange={(checked) => change({ draftOnArrival: Boolean(checked) })} />
       </section>
 
       {form.selfServe !== undefined && (
@@ -156,10 +164,11 @@ export function SupportAiSettings() {
             </label>
             <p className="text-sm text-muted-foreground">{t("ai.settings.selfServeHelp")}</p>
           </div>
-          <Switch id="support-ai-self-serve" checked={form.selfServe} onCheckedChange={(checked) => change({ selfServe: Boolean(checked) })} />
+          <Switch id="support-ai-self-serve" disabled={!editable} checked={form.selfServe} onCheckedChange={(checked) => change({ selfServe: Boolean(checked) })} />
         </section>
       )}
 
+      {editable && (
       <div className="flex items-center gap-3">
         <Button type="button" disabled={!dirty || save.isPending} onClick={() => save.mutate({ ...form, guidance: form.guidance.trim() })}>
           {save.isPending && <Loader2 className="size-4 animate-spin" />}
@@ -173,6 +182,7 @@ export function SupportAiSettings() {
         )}
         {save.error && <span className="text-sm text-destructive">{save.error instanceof Error && save.error.message ? save.error.message : t("errors.send")}</span>}
       </div>
+      )}
 
       <section className="space-y-2 border-t pt-6">
         <div className="flex items-start justify-between gap-4">
@@ -180,7 +190,7 @@ export function SupportAiSettings() {
             <h2 className="text-sm font-medium">{t("ai.settings.knowledge")}</h2>
             <p className="text-sm text-muted-foreground">{t("ai.settings.knowledgeHelp")}</p>
           </div>
-          {saved.sources.length > 0 && (
+          {editable && saved.sources.length > 0 && (
             <Button type="button" variant="outline" size="sm" disabled={sync.isPending} onClick={() => sync.mutate()}>
               {sync.isPending ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
               {t("ai.settings.sync")}

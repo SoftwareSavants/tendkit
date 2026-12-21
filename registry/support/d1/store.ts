@@ -1,10 +1,12 @@
 import { and, asc, count, desc, eq, exists, gt, gte, inArray, isNotNull, isNull, like, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
-import type { SupportStore, TicketCounts } from "../store";
+import type { AuditQuery, SupportStore, TicketCounts } from "../store";
+import type { AuditActor, AuditEntry, AuditTargetType } from "../audit";
 import type { AgentToken, Attachment, Contact, FollowUpState, Identity, Message, ScheduledReply, Ticket, TicketEvent } from "../types";
 import {
   supportAgentTokens,
   supportAttachments,
+  supportAudit,
   supportChannelState,
   supportContactIdentities,
   supportContacts,
@@ -30,21 +32,23 @@ const escapeLike = (value: string) => value.replace(/[\\%_]/g, (c) => `\\${c}`);
  * D1 has no interactive transactions, so `transaction` compensates instead: it records the tickets
  * and messages created inside it and deletes them if the function throws. That covers what the
  * service needs (a duplicate email arriving twice at once never leaves half a ticket behind);
- * updates made before the failure are not reverted.
+ * updates made before the failure are not reverted. Audit entries written inside it are deleted
+ * too, so the log never records a change that was undone.
  */
 export function createD1Store(db: Db): SupportStore {
   return buildStore(db, null);
 }
 
-type Created = { tickets: string[]; messages: string[] };
+type Created = { tickets: string[]; messages: string[]; audit: string[] };
 
 function buildStore(db: Db, created: Created | null): SupportStore {
   const store: SupportStore = {
     async transaction(fn) {
-      const log: Created = { tickets: [], messages: [] };
+      const log: Created = { tickets: [], messages: [], audit: [] };
       try {
         return await fn(buildStore(db, log));
       } catch (error) {
+        if (log.audit.length) await db.delete(supportAudit).where(inArray(supportAudit.id, log.audit));
         if (log.messages.length) await db.delete(supportMessages).where(inArray(supportMessages.id, log.messages));
         if (log.tickets.length) await db.delete(supportTickets).where(inArray(supportTickets.id, log.tickets));
         throw error;
@@ -636,8 +640,78 @@ function buildStore(db: Db, created: Created | null): SupportStore {
         .limit(query.limit);
       return rows.map((row) => ({ ticket: row.ticket as Ticket, followUp: row.followUp ? toFollowUp(row.followUp) : null }));
     },
+
+    async insertAudit(entry) {
+      const id = crypto.randomUUID();
+      await db.insert(supportAudit).values({ ...entry, id });
+      created?.audit.push(id);
+    },
+
+    async insertAuditView(entry, since) {
+      if (!entry.agentId || !entry.ticketId) return false;
+      const [seen] = await db
+        .select({ id: supportAudit.id })
+        .from(supportAudit)
+        .where(and(eq(supportAudit.ticketId, entry.ticketId), eq(supportAudit.agentId, entry.agentId), eq(supportAudit.action, "ticket.viewed"), gte(supportAudit.at, since)))
+        .limit(1);
+      if (seen) return false;
+      await store.insertAudit(entry);
+      return true;
+    },
+
+    async listAudit(query) {
+      const rows = await db
+        .select()
+        .from(supportAudit)
+        .where(and(...auditFilters(query)))
+        .orderBy(desc(supportAudit.at), desc(supportAudit.id))
+        .limit(query.limit);
+      return rows.map(toAuditEntry);
+    },
+
+    async deleteAudit(before) {
+      const rows = await db.delete(supportAudit).where(lt(supportAudit.at, before)).returning({ id: supportAudit.id });
+      return rows.length;
+    },
+
+    async getAuditSettings() {
+      const [row] = await db.select({ audit: supportSettings.audit }).from(supportSettings).where(eq(supportSettings.id, "default")).limit(1);
+      return row?.audit ?? null;
+    },
+
+    async saveAuditSettings(settings, by, at) {
+      await db
+        .insert(supportSettings)
+        .values({ id: "default", audit: settings, updatedBy: by, updatedAt: at })
+        .onConflictDoUpdate({ target: supportSettings.id, set: { audit: settings, updatedBy: by, updatedAt: at } });
+    },
   };
   return store;
+}
+
+function auditFilters(query: AuditQuery): (SQL | undefined)[] {
+  const a = supportAudit;
+  // LIKE is case-insensitive in SQLite: harmless for action names, which are lowercase.
+  const action = query.action?.endsWith(".") ? sql`${a.action} like ${`${escapeLike(query.action)}%`} escape '\\'` : query.action ? eq(a.action, query.action) : undefined;
+  return [
+    query.agentId ? eq(a.agentId, query.agentId) : undefined,
+    query.actor ? eq(a.actor, query.actor) : undefined,
+    action,
+    query.target ? or(eq(a.targetId, query.target), eq(a.ticketId, query.target)) : undefined,
+    query.from ? gte(a.at, query.from) : undefined,
+    query.to ? lt(a.at, query.to) : undefined,
+    query.before ? or(lt(a.at, query.before.at), and(eq(a.at, query.before.at), lt(a.id, query.before.id))) : undefined,
+  ];
+}
+
+function toAuditEntry(row: typeof supportAudit.$inferSelect): AuditEntry {
+  return {
+    ...row,
+    actor: row.actor as AuditActor,
+    action: row.action as AuditEntry["action"],
+    targetType: row.targetType as AuditTargetType | null,
+    data: row.data ?? {},
+  };
 }
 
 function toFollowUp(row: typeof supportFollowUps.$inferSelect): FollowUpState {

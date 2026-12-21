@@ -104,12 +104,12 @@ describe("lookups while drafting", () => {
   it("stops running a lookup the team switched off, and never lets the settings touch an action that needs approval", async () => {
     const { actions, ran } = demoActions();
     const t = await setupAi({ ai: { actions } });
-    expect(await t.support.ai.setActionEnabled({ name: "last_invoice", enabled: false })).toEqual([
+    expect(await t.support.ai.setActionEnabled({ name: "last_invoice", enabled: false, actorId: "agent_a" })).toEqual([
       expect.objectContaining({ name: "last_invoice", approval: "never", enabled: false }),
       expect.objectContaining({ name: "extend_trial", approval: "always", enabled: true }),
       expect.objectContaining({ name: "resend_verification", approval: "always", enabled: true }),
     ]);
-    await expect(t.support.ai.setActionEnabled({ name: "extend_trial", enabled: false })).rejects.toThrow(/always asks for approval/);
+    await expect(t.support.ai.setActionEnabled({ name: "extend_trial", enabled: false, actorId: "agent_a" })).rejects.toThrow(/always asks for approval/);
 
     const ticketId = await t.receive();
     await t.support.runScheduled();

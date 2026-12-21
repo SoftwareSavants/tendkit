@@ -359,9 +359,9 @@ describe("sending", () => {
     expect((await t.detail(ticketId)).suggestion).toMatchObject({ kind: "cannot_answer", autopilot: null });
 
     const asked = await trusted("immediate");
-    await asked.support.ai.updateSettings({ draftOnArrival: false });
+    await asked.support.ai.updateSettings({ draftOnArrival: false, actorId: "agent_a" });
     const second = await asked.ask();
-    expect(await asked.support.ai.draft({ ticketId: second })).toMatchObject({ kind: "draft", autopilot: null });
+    expect(await asked.support.ai.draft({ ticketId: second, actorId: "agent_a" })).toMatchObject({ kind: "draft", autopilot: null });
     expect(asked.email.sent).toHaveLength(0);
   });
 

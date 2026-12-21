@@ -14,6 +14,7 @@ const [base = "http://localhost:3000", mode] = process.argv.slice(2);
 const api = `${base.replace(/\/+$/, "")}/api/support`;
 const agentCookie = process.env.AGENT_COOKIE ?? "";
 const customerCookie = process.env.CUSTOMER_COOKIE ?? "";
+const viewerCookie = process.env.VIEWER_COOKIE ?? "";
 
 async function call(path, body, cookie, headers = { "x-tendkit": "1" }) {
   const form = body instanceof FormData;
@@ -61,6 +62,15 @@ await step("calls without the x-tendkit header are refused", async () => {
   assert.equal((await call("portal/list", {}, customerCookie, {})).status, 403);
 });
 
+// With real sign-in only: under `next dev` everyone is the development agent.
+const signedIn = Boolean(customerCookie && viewerCookie);
+
+if (signedIn) {
+  await step("someone signed in who isn't on the team is refused", async () => {
+    assert.equal((await call("agent/session", {}, customerCookie)).status, 403);
+  });
+}
+
 await step("the customer opens a request in the portal", async () => {
   ({ id: ticketId } = await ok("portal/create", { subject, text: "I can't find the invoice for my March order." }, customerCookie));
   const list = await ok("portal/list", {}, customerCookie);
@@ -68,7 +78,10 @@ await step("the customer opens a request in the portal", async () => {
 });
 
 await step("the agent sees it in the inbox", async () => {
-  ({ id: agentId } = await ok("agent/session", {}, agentCookie));
+  const session = await ok("agent/session", {}, agentCookie);
+  agentId = session.id;
+  assert.equal(session.role, "admin");
+  assert.ok(session.permissions.includes("audit"));
   const list = await ok("agent/listTickets", { status: "open", page: 1, pageSize: 50 }, agentCookie);
   const ticket = list.items.find((item) => item.id === ticketId);
   assert.ok(ticket, "the request is in the inbox");
@@ -89,6 +102,31 @@ await step("the agent assigns the ticket and replies with the file", async () =>
   const detail = await ok("agent/getTicket", { id: ticketId }, agentCookie);
   assert.equal(detail.ticket.status, "waiting");
   assert.equal(detail.ticket.assigneeId, agentId);
+});
+
+if (signedIn) await step("a viewer reads the ticket and writes a note, and can't reply or see the audit log", async () => {
+  const session = await ok("agent/session", {}, viewerCookie);
+  assert.equal(session.role, "viewer");
+  assert.deepEqual(session.permissions, ["note", "upload"]);
+  await ok("agent/getTicket", { id: ticketId }, viewerCookie);
+  await ok("agent/addNote", { ticketId, text: "The invoice is in the March batch.", attachmentIds: [] }, viewerCookie);
+  const reply = await call("agent/reply", { ticketId, text: "Hello", attachmentIds: [], status: "waiting" }, viewerCookie);
+  assert.equal(reply.status, 403);
+  assert.match((await reply.json()).message, /Viewers can't reply/);
+  assert.equal((await call("agent/listAudit", {}, viewerCookie)).status, 403);
+});
+
+await step("the admin reads the audit log and exports it", async () => {
+  const { items } = await ok("agent/listAudit", { limit: 200 }, agentCookie);
+  const actions = items.map((entry) => entry.action);
+  const expected = ["ticket.replied", "ticket.assigned", "file.uploaded", "ticket.viewed", ...(signedIn ? ["ticket.noted", "access.denied", "access.refused"] : [])];
+  for (const action of expected) {
+    assert.ok(actions.includes(action), `the log has ${action}`);
+  }
+  assert.ok(items.every((entry) => !JSON.stringify(entry.data).includes("Here it is")), "no message text in the log");
+  const file = await ok("agent/exportAudit", { target: ticketId }, agentCookie);
+  assert.match(file.csv, /^at,actor,agent_id/);
+  assert.ok(file.csv.includes("ticket.replied"));
 });
 
 await step("the customer sees the reply and downloads the file", async () => {

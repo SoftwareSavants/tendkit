@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { buttonVariants } from "@/components/ui/button";
 import { NewTicketButton } from "./new-ticket-dialog";
-import { useSupport } from "./provider";
+import { useSupport, useCan } from "./provider";
 import type { Agent, TicketAction, TicketDetail, TicketStatus, TimelineEvent, TimelineMessage } from "./client";
 import { contactLabel, formatTimestamp, formatWhen } from "./format";
 import { AgentAvatar, AttachmentChip, EmailFrame, MessageText, StatusBadge, UnknownSenderBadge } from "./parts";
@@ -112,6 +112,7 @@ function useTicketMutation<T>(ticketId: string, fn: (input: T) => Promise<unknow
 
 function TicketControls({ detail, agents }: { detail: TicketDetail; agents: Agent[] }) {
   const { client, t, viewerId } = useSupport();
+  const can = useCan();
   const id = detail.ticket.id;
   const setStatus = useTicketMutation(id, (status: TicketStatus) => client.setStatus({ ticketId: id, status }));
   const assign = useTicketMutation(id, (assigneeId: string | null) => client.assign({ ticketId: id, assigneeId }));
@@ -132,12 +133,15 @@ function TicketControls({ detail, agents }: { detail: TicketDetail; agents: Agen
   const [assignOpen, setAssignOpen] = useState(false);
   const assigneeName = detail.assignee ? (detail.assignee.id === viewerId ? t("inbox.you") : detail.assignee.name) : t("inbox.unassigned");
   const trigger = buttonVariants({ variant: "outline", size: "sm" });
+  const article = Boolean(client.ai?.draftArticle) && detail.ticket.status === "solved";
+  const runnable = canRun && Boolean(actions.data?.length);
+  const more = can("link") || can("spam") || article || runnable;
 
   return (
     <div className="flex flex-wrap items-center gap-2">
       {detail.ticket.status !== "spam" && (
         <DropdownMenu open={statusOpen} onOpenChange={setStatusOpen}>
-          <DropdownMenuTrigger className={trigger} disabled={setStatus.isPending}>
+          <DropdownMenuTrigger className={trigger} disabled={setStatus.isPending || !can("status")}>
             <span className="text-muted-foreground">{t("ticket.statusLabel")}</span>
             <span>{t(`status.${detail.ticket.status}`)}</span>
           </DropdownMenuTrigger>
@@ -160,7 +164,7 @@ function TicketControls({ detail, agents }: { detail: TicketDetail; agents: Agen
       )}
 
       <DropdownMenu open={assignOpen} onOpenChange={setAssignOpen}>
-        <DropdownMenuTrigger className={trigger} disabled={assign.isPending}>
+        <DropdownMenuTrigger className={trigger} disabled={assign.isPending || !can("assign")}>
           <span className="text-muted-foreground">{t("ticket.assigneeLabel")}</span>
           <span>{assigneeName}</span>
         </DropdownMenuTrigger>
@@ -186,38 +190,43 @@ function TicketControls({ detail, agents }: { detail: TicketDetail; agents: Agen
         </DropdownMenuContent>
       </DropdownMenu>
 
+      {more && (
       <DropdownMenu>
         <DropdownMenuTrigger className={buttonVariants({ variant: "outline", size: "icon" }) + " size-8"} aria-label={t("ticket.more")}>
           <MoreHorizontal className="size-4" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-auto min-w-44">
-          <DropdownMenuItem onClick={() => setLinking(true)}>
-            <Link2 className="size-4" />
-            {detail.customer ? t("ticket.changeCustomer") : t("ticket.linkCustomer")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setChangingContact(true)}>
-            <UserPen className="size-4" />
-            {t("ticket.changeContact")}
-          </DropdownMenuItem>
-          {client.ai?.draftArticle && detail.ticket.status === "solved" && (
+          {can("link") && (
+            <>
+              <DropdownMenuItem onClick={() => setLinking(true)}>
+                <Link2 className="size-4" />
+                {detail.customer ? t("ticket.changeCustomer") : t("ticket.linkCustomer")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setChangingContact(true)}>
+                <UserPen className="size-4" />
+                {t("ticket.changeContact")}
+              </DropdownMenuItem>
+            </>
+          )}
+          {article && (
             <DropdownMenuItem onClick={() => setDraftingArticle(true)}>
               <FileText className="size-4" />
               {t("ai.article.draft")}
             </DropdownMenuItem>
           )}
-          {canRun && Boolean(actions.data?.length) && (
+          {runnable && (
             <>
-              <DropdownMenuSeparator />
+              {(can("link") || article) && <DropdownMenuSeparator />}
               {actions.data!.map((action) => (
                 <DropdownMenuItem key={action.name} onClick={() => setRunning(action)}>
                   <Zap className="size-4" />
                   {action.title}
                 </DropdownMenuItem>
               ))}
-              <DropdownMenuSeparator />
+              {can("spam") && <DropdownMenuSeparator />}
             </>
           )}
-          {detail.ticket.status === "spam" ? (
+          {!can("spam") ? null : detail.ticket.status === "spam" ? (
             <DropdownMenuItem onClick={() => setStatus.mutate("open")}>
               <RotateCw className="size-4" />
               {t("ticket.notSpam")}
@@ -230,6 +239,7 @@ function TicketControls({ detail, agents }: { detail: TicketDetail; agents: Agen
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      )}
       <LinkCustomerDialog detail={detail} open={linking} onOpenChange={setLinking} />
       <ChangeContactDialog detail={detail} open={changingContact} onOpenChange={setChangingContact} />
       <ArticleDialog open={draftingArticle} onOpenChange={setDraftingArticle} from={{ ticketIds: [detail.ticket.id] }} />
@@ -346,6 +356,7 @@ function MessageCard({
   agentName: (id: string | null) => string | null;
 }) {
   const { client, t, locale } = useSupport();
+  const canRetry = useCan()("reply");
   const [original, setOriginal] = useState(false);
   const retry = useTicketMutation(detail.ticket.id, () => client.retry({ messageId: message.id }));
   const translation = useMessageTranslation(message.id);
@@ -450,9 +461,11 @@ function MessageCard({
               <AlertCircle className="size-3.5" />
               {t("ticket.notDelivered")}
               {message.deliveryError && <span className="text-muted-foreground">{message.deliveryError}</span>}
-              <Button variant="outline" size="sm" className="h-7" disabled={retry.isPending} onClick={() => retry.mutate(undefined)}>
-                {t("actions.retry")}
-              </Button>
+              {canRetry && (
+                <Button variant="outline" size="sm" className="h-7" disabled={retry.isPending} onClick={() => retry.mutate(undefined)}>
+                  {t("actions.retry")}
+                </Button>
+              )}
             </span>
           )}
         </footer>

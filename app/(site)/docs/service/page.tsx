@@ -116,6 +116,8 @@ export default function Service() {
           { name: "reopenWindowDays", type: "number", default: "14", description: "A reply within this many days reopens a solved ticket; later replies open a new one that links back." },
           { name: "maxAttachmentBytes", type: "number", default: "25 MB", description: "Larger inbound files are skipped; larger uploads are refused." },
           { name: "timeZone", type: "string", default: '"UTC"', description: <>Your team&apos;s IANA time zone, such as &quot;America/New_York&quot;. An emailed &quot;send at 9&quot; is read in it for agents without a <code>timeZone</code> in your directory (see <a href="#send-later">Send later</a>), and a follow-up due between 20:00 and 9:00 there waits until 9:00 (see <a href="#follow-ups">Follow-ups</a>).</> },
+          { name: "defaultRole", type: '"admin" | "agent" | "viewer"', default: '"admin"', description: <>The role of an agent your directory returns without one, so an inbox that upgrades without roles works as before. See <Link href="/docs/roles">Roles and audit log</Link>.</> },
+          { name: "permissions", type: "{ [permission]: role[] }", description: <>Changes which roles may do what. Admins always keep every permission. See <Link href="/docs/roles#permissions">Permissions</Link>.</> },
           { name: "ai", type: "supportAi({ model, store, … })", description: <>Optional triage, summaries and suggested replies. See <Link href="/docs/ai">AI</Link>.</> },
           { name: "now", type: "() => Date", description: "For tests." },
           { name: "log", type: "(level, message, data) => void", default: "console", description: "Where warnings and errors go." },
@@ -171,12 +173,15 @@ export default function Service() {
       <H2 id="methods">Methods</H2>
       <p>
         What the service returns. The <Link href="/docs/api">API route</Link> serves the agent methods and the portal
-        behind your sign-in; on your own API, call them with the signed-in agent or customer from your session.
+        behind your sign-in; on your own API, call them with the signed-in agent or customer from your session. Every
+        write checks that agent&apos;s role and throws <code>forbidden</code> when it doesn&apos;t allow it (see{" "}
+        <Link href="/docs/roles">Roles and audit log</Link>), and takes an optional <code>context</code>,{" "}
+        <code>{"{ ip, userAgent }"}</code>, for the audit log.
       </p>
       <Props
         rows={[
           { name: "handleWebhook", type: "(channelId, request) => Response", description: <>For your webhook route. See <Link href="/docs/webhooks">Webhooks</Link>.</> },
-          { name: "runScheduled", type: "() => Promise<summary>", description: "Polls channels, renews subscriptions, sends scheduled replies and follow-ups that are due, fails sends that never finished, removes alert reply addresses older than 90 days (they work for 30). With AI, also retries answers emailed to an alert, sends alerts that waited five minutes for their draft, handles queued messages, the daily knowledge sync and memory review, held Autopilot replies, the spike check, and outreach that is waiting to be drafted or due to send." },
+          { name: "runScheduled", type: "() => Promise<summary>", description: "Polls channels, renews subscriptions, sends scheduled replies and follow-ups that are due, fails sends that never finished, removes alert reply addresses older than 90 days (they work for 30) and audit log entries past their retention. With AI, also retries answers emailed to an alert, sends alerts that waited five minutes for their draft, handles queued messages, the daily knowledge sync and memory review, held Autopilot replies, the spike check, and outreach that is waiting to be drafted or due to send." },
           { name: "ingest", type: "(channelId, event)", description: "Feed an event directly, for tests or custom transports." },
           { name: "listTickets / getTicket / counts", type: "", description: "What the inbox and ticket screens read. getTicket includes accountFacts from your directory's describeCustomer." },
           { name: "reply / retry / addNote", type: "", description: "Send a reply (status and attachments included), retry a failed one, or add an internal note." },
@@ -192,6 +197,8 @@ export default function Service() {
           { name: "searchCustomers / listAgents / markRead", type: "", description: "Pickers and read state per agent." },
           { name: "portal.list / get / create / reply", type: "", description: <>The customer portal. See <Link href="/docs/portal">Customer portal</Link>.</> },
           { name: "portal.ask / rateAnswer / escalate", type: "", description: <>With AI: the portal&apos;s Ask box, its thumbs and its hand-off to a ticket. See <Link href="/docs/proactive#self-serve">Self-serve</Link>.</> },
+          { name: "listAudit / exportAudit / getAuditSettings / updateAuditSettings", type: "", description: <>The audit log, for admins. See <Link href="/docs/roles#audit-log">Audit log</Link>.</> },
+          { name: "access / recordRefusedSignIn", type: "", description: <>An agent&apos;s role and permissions, for your screens; and recording a signed-in person who isn&apos;t on the team. See <Link href="/docs/roles">Roles and audit log</Link>.</> },
           { name: "ai.*", type: "", description: <>Only when <code>ai</code> is configured. See <Link href="/docs/ai#methods">AI</Link>.</> },
         ]}
       />
@@ -286,7 +293,8 @@ export default function Service() {
       <p>
         Methods throw <code>SupportError</code> with a <code>code</code> of <code>not_found</code>, <code>forbidden</code>,{" "}
         <code>invalid</code>, <code>reply_window_closed</code> or <code>too_large</code>, and a message written for the
-        person using the screen. The <Link href="/docs/api#errors">API route</Link> answers each code with its own
+        person using the screen. A role that doesn&apos;t allow a write gets <code>forbidden</code>, such as
+        &quot;Viewers can&apos;t reply to customers. Ask an admin.&quot; The <Link href="/docs/api#errors">API route</Link> answers each code with its own
         status; on your own API, map it to your error type and show the message as is.
       </p>
     </DocsShell>

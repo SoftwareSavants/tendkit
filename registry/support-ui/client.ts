@@ -645,6 +645,59 @@ export interface SupportAiClient {
   sendBroadcast?(input: { spikeId: string; subject: string; text: string }): Promise<{ recipients: number; sent: number; queued: number; failed: number }>;
 }
 
+/** An agent's role, from your directory. `support/roles.ts` says what each one allows. */
+export type SupportRole = "admin" | "agent" | "viewer";
+/** What a role allows: `support.access(agent).permissions`, or `agent/session`'s `permissions`. */
+export type SupportPermission =
+  | "reply"
+  | "note"
+  | "upload"
+  | "assign"
+  | "status"
+  | "spam"
+  | "link"
+  | "follow_up"
+  | "start"
+  | "copilot"
+  | "answers"
+  | "actions"
+  | "outreach"
+  | "brakes"
+  | "settings"
+  | "autopilot"
+  | "broadcast"
+  | "delete"
+  | "audit";
+
+/** The signed-in agent, as `agent/session` returns it. */
+export type SupportSession = { id: string; ai: boolean; role: SupportRole; permissions: SupportPermission[] };
+
+/** Who an audit entry says acted: an agent in the inbox or by email, or the inbox on its own. */
+export type AuditActor = "agent" | "email" | "system" | "autopilot" | "follow-ups";
+
+/** One entry of the audit log. `data` is what changed, never a message's text or a secret. */
+export type AuditEntry = {
+  id: string;
+  at: DateLike;
+  actor: AuditActor;
+  agentId: string | null;
+  /** The agent's name, while they are on the team. */
+  agent: { id: string; name: string | null } | null;
+  action: string;
+  targetType: string | null;
+  targetId: string | null;
+  ticketId: string | null;
+  data: Record<string, unknown>;
+  ip: string | null;
+  userAgent: string | null;
+};
+
+/** Which entries: `actor` is an agent's id or "system", "autopilot" or "follow-ups"; `action` may end in "." for a group. */
+export type AuditFilters = { actor?: string; action?: string; target?: string; from?: Date; to?: Date };
+
+/** How long the audit log keeps entries, and whether opening a ticket is recorded. */
+export type AuditSettings = { retentionDays: number; views: boolean };
+
 export interface SupportClient {
   listTickets(query: ListQuery): Promise<{ items: TicketListItem[]; total: number }>;
   counts(): Promise<TicketCounts>;
@@ -715,6 +768,16 @@ export interface SupportClient {
   setFollowUp?(input: { ticketId: string; off?: boolean; at?: Date | null }): Promise<FollowUp | null>;
   /** `support.stats`: the numbers behind `SupportInsights`. Leave it off if you don't mount that screen. */
   stats?(input: { from: Date; to: Date; responseTargetMinutes: number }): Promise<SupportStats>;
+  /*
+   * Audit log, for `SupportAuditLog`. Admins only on the server (the "audit" permission). Pass
+   * your signed-in agent's id as `agentId`, and the request's ip and user agent as `context`.
+   */
+  /** `support.listAudit`: newest first; pass `next` back as `cursor` for the page after. */
+  listAudit?(input: AuditFilters & { cursor?: string | null; limit?: number }): Promise<{ items: AuditEntry[]; next: string | null }>;
+  /** `support.exportAudit`: the same entries as CSV, up to 10,000. The export is itself recorded. */
+  exportAudit?(input: AuditFilters): Promise<{ filename: string; csv: string; rows: number; truncated: boolean }>;
+  getAuditSettings?(): Promise<AuditSettings>;
+  updateAuditSettings?(input: Partial<AuditSettings>): Promise<AuditSettings>;
   ai?: SupportAiClient;
 }
 

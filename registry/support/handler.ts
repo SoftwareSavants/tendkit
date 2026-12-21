@@ -9,7 +9,7 @@
  *
  *   POST /agent/<method>      the inbox: every SupportClient method
  *   POST /agent/ai/<method>   AI: every SupportAiClient method, when createSupport has `ai`
- *   POST /agent/session       the signed-in agent: { id, ai }
+ *   POST /agent/session       the signed-in agent: { id, ai, role, permissions }
  *   POST /portal/<method>     the portal: every SupportPortalClient method, with `customer`
  *   GET|POST /webhooks/<id>   a channel's webhook, passed on untouched
  *   GET|POST /cron            runScheduled, with Authorization: Bearer <cronSecret>
@@ -20,12 +20,16 @@
  *
  * Who is calling comes from `agent()` and `customer()`, never from the request: every agent id,
  * customer id and user id the service sees is set here, and each input is rebuilt field by field.
+ * The service checks each agent's role on every write; a signed-in person who isn't on the team
+ * is refused with 403, and the refusal goes in the audit log with the request's address.
  * Agent and portal calls must carry the header `x-tendkit: 1`, which a page on another site can't
  * send without CORS, and this route never allows CORS.
  */
 
 import { FOLLOW_UP_MAX_DAYS, FOLLOW_UP_MAX_STEPS, FOLLOW_UP_MAX_TEXT, FOLLOW_UP_MAX_TRANSLATIONS } from "./follow-ups";
 import { SupportError, type Support } from "./service";
+import type { RequestContext } from "./audit";
+import type { SupportPermission, SupportRole } from "./roles";
 import type { Agent, Urgency } from "./types";
 
 type Log = (level: "info" | "warn" | "error", message: string, data?: Record<string, unknown>) => void;
@@ -71,6 +75,12 @@ export type SupportHandlerOptions = {
   files?: SupportFiles;
   /** Where unexpected errors go. Defaults to the console. */
   log?: Log;
+  /**
+   * Where a request came from, for the audit log. Defaults to the first of `cf-connecting-ip`,
+   * `x-real-ip` and `x-forwarded-for` (its first address), and `user-agent`. Those headers say
+   * what your host or proxy put there: behind one that doesn't set them, a caller can.
+   */
+  requestContext?(request: Request): RequestContext;
 };
 
 /** What `createSupport` returns, with or without `ai`. */
@@ -95,6 +105,10 @@ export function createSupportHandler(options: SupportHandlerOptions): (request: 
   const log: Log = options.log ?? ((level, message, data) => console[level](`[support] ${message}`, data ?? ""));
   const cronAllowed = options.cronSecret ? bearerCheck(options.cronSecret) : null;
   const getSupport = (request: Request) => (typeof options.support === "function" ? options.support(request) : options.support);
+  const contextOf = (request: Request): RequestContext => {
+    const given = options.requestContext ? options.requestContext(request) : defaultContext(request);
+    return { ip: given.ip?.trim().slice(0, 100) || null, userAgent: given.userAgent?.trim().slice(0, 300) || null };
+  };
 
   /** The body as a method's check expects it: JSON, or the fields of a multipart upload. */
   async function readInput(request: Request, body: Body): Promise<unknown> {
@@ -137,8 +151,12 @@ export function createSupportHandler(options: SupportHandlerOptions): (request: 
     if (typeof signedIn.id !== "string" || !signedIn.id) throw new Error("agent() must return the signed-in agent's id, or null.");
     const team = await support.listAgents();
     const agent = team.find((a) => a.id === signedIn.id);
-    if (!agent) return problem(403, "forbidden", "Only your support team can use the inbox.");
-    return { support, agent, team, portal: Boolean(options.customer) };
+    const context = contextOf(request);
+    if (!agent) {
+      await support.recordRefusedSignIn({ agentId: signedIn.id, context });
+      return problem(403, "forbidden", "Only your support team can use the inbox.");
+    }
+    return { support, agent, team, portal: Boolean(options.customer), context, ...support.access(agent) };
   }
 
   async function agentRoute(request: Request, path: string[]) {
@@ -226,6 +244,12 @@ export function createSupportHandler(options: SupportHandlerOptions): (request: 
 }
 
 // ---------------------------------------------------------------- requests
+
+function defaultContext(request: Request): RequestContext {
+  const header = (name: string) => request.headers.get(name)?.trim() || null;
+  const forwarded = header("x-forwarded-for")?.split(",")[0]?.trim() || null;
+  return { ip: header("cf-connecting-ip") ?? header("x-real-ip") ?? forwarded, userAgent: header("user-agent") };
+}
 
 /** Agent and portal calls: POST only, and only from your own pages. */
 function refuse(request: Request) {
@@ -478,7 +502,17 @@ function shape<S extends Record<string, Check<unknown>>>(fields: S): Check<{ [K 
 type Body = "none" | "json" | "form";
 type Method<C> = { body: Body; call(input: unknown, c: C): Promise<unknown> };
 
-type AgentCall = { support: SupportService; agent: Agent; team: Agent[]; /** The portal is mounted. */ portal: boolean };
+type AgentCall = {
+  support: SupportService;
+  agent: Agent;
+  team: Agent[];
+  /** The portal is mounted. */
+  portal: boolean;
+  /** Where the request came from, for the audit log. */
+  context: RequestContext;
+  role: SupportRole;
+  permissions: SupportPermission[];
+};
 type AiCall = AgentCall & { ai: SupportAiMethods };
 type PortalCall = { support: SupportService; who: Customer; /** Null when they see every request of their account. */ onlyUserId: string | null };
 
@@ -505,6 +539,14 @@ const instruction = (value: unknown, path: string) =>
 const articleFrom = (value: unknown, path: string) =>
   isRecord(value) && Object.hasOwn(value, "gapId") ? shape({ gapId: uuid })(value, path) : shape({ ticketIds: list(uuid, 6) })(value, path);
 
+const auditFilters = {
+  actor: optional(text(200)),
+  action: optional(text(100)),
+  target: optional(text(200)),
+  from: optional(date),
+  to: optional(date),
+};
+
 const scheduledInfo = ({ id, sendAt }: { id: string; sendAt: Date }) => ({ id, sendAt });
 const fileInfo = ({ id, filename, contentType, size }: { id: string; filename: string; contentType: string; size: number }) => ({ id, filename, contentType, size });
 const nameOf = (upload: { name?: string }) => (typeof upload.name === "string" && upload.name.trim() ? upload.name.slice(-255) : "file");
@@ -512,7 +554,7 @@ const bytesOf = async (upload: Blob) => new Uint8Array(await upload.arrayBuffer(
 
 /** The inbox: `SupportClient`. */
 const agentMethods: Record<string, Method<AgentCall>> = {
-  session: plain((c) => ({ id: c.agent.id, ai: Boolean(c.support.ai) })),
+  session: plain((c) => ({ id: c.agent.id, ai: Boolean(c.support.ai), role: c.role, permissions: c.permissions })),
   listTickets: method(
     shape({
       status: optional(oneOf("open", "waiting", "solved", "spam")),
@@ -546,7 +588,7 @@ const agentMethods: Record<string, Method<AgentCall>> = {
       )
   ),
   counts: plain((c) => c.support.counts(c.agent.id)),
-  getTicket: method(shape({ id: uuid }), ({ id }, c) => c.support.getTicket(id, c.agent.id)),
+  getTicket: method(shape({ id: uuid }), ({ id }, c) => c.support.getTicket(id, c.agent.id, c.context)),
   reply: method(
     shape({
       ticketId: uuid,
@@ -565,6 +607,7 @@ const agentMethods: Record<string, Method<AgentCall>> = {
         status: input.status,
         cc: input.cc,
         suggestionId: input.suggestionId,
+        context: c.context,
       });
       return { id: message.id, deliveryStatus: message.deliveryStatus };
     }
@@ -579,7 +622,7 @@ const agentMethods: Record<string, Method<AgentCall>> = {
       suggestionId: optional(nullable(uuid)),
       sendAt: date,
     }),
-    async (input, c) => scheduledInfo(await c.support.scheduleReply({ ...input, agentId: c.agent.id }))
+    async (input, c) => scheduledInfo(await c.support.scheduleReply({ ...input, agentId: c.agent.id, context: c.context }))
   ),
   editScheduledReply: method(
     shape({
@@ -590,14 +633,14 @@ const agentMethods: Record<string, Method<AgentCall>> = {
       cc: optional(nullable(list(address, 20))),
       sendAt: optional(date),
     }),
-    async (input, c) => scheduledInfo(await c.support.editScheduledReply({ ...input, agentId: c.agent.id }))
+    async (input, c) => scheduledInfo(await c.support.editScheduledReply({ ...input, agentId: c.agent.id, context: c.context }))
   ),
   sendScheduledReply: method(shape({ id: uuid }), async ({ id }, c) => {
-    const { message } = await c.support.sendScheduledReply({ id, agentId: c.agent.id });
+    const { message } = await c.support.sendScheduledReply({ id, agentId: c.agent.id, context: c.context });
     return { id: message.id, deliveryStatus: message.deliveryStatus };
   }),
   cancelScheduledReply: method(shape({ id: uuid }), async ({ id }, c) => {
-    await c.support.cancelScheduledReply({ id, agentId: c.agent.id });
+    await c.support.cancelScheduledReply({ id, agentId: c.agent.id, context: c.context });
   }),
   getFollowUpSettings: plain((c) => c.support.getFollowUpSettings()),
   updateFollowUpSettings: method(
@@ -623,32 +666,33 @@ const agentMethods: Record<string, Method<AgentCall>> = {
         steps: input.steps?.map((step) => ({ days: step.days, text: step.text, translations: step.translations ?? [] })),
         solveAfterDays: input.solveAfterDays,
         agentId: c.agent.id,
+        context: c.context,
       })
   ),
   setFollowUp: method(shape({ ticketId: uuid, off: optional(bool), at: optional(nullable(date)) }), (input, c) =>
-    c.support.setFollowUp({ ticketId: input.ticketId, agentId: c.agent.id, off: input.off, at: input.at })
+    c.support.setFollowUp({ ticketId: input.ticketId, agentId: c.agent.id, off: input.off, at: input.at, context: c.context })
   ),
   addNote: method(shape({ ticketId: uuid, text: text(20_000), attachmentIds }), async (input, c) => {
-    const note = await c.support.addNote({ ticketId: input.ticketId, agentId: c.agent.id, text: input.text, attachmentIds: input.attachmentIds });
+    const note = await c.support.addNote({ ticketId: input.ticketId, agentId: c.agent.id, text: input.text, attachmentIds: input.attachmentIds, context: c.context });
     return { id: note.id };
   }),
   assign: method(shape({ ticketId: uuid, assigneeId: nullable(text(200)) }), async (input, c) => {
     if (input.assigneeId !== null && !c.team.some((a) => a.id === input.assigneeId)) {
       throw new SupportError("invalid", "Choose someone on the support team.");
     }
-    await c.support.assign({ ticketId: input.ticketId, assigneeId: input.assigneeId, actorId: c.agent.id });
+    await c.support.assign({ ticketId: input.ticketId, assigneeId: input.assigneeId, actorId: c.agent.id, context: c.context });
   }),
   setStatus: method(shape({ ticketId: uuid, status: oneOf("open", "waiting", "solved", "spam") }), async (input, c) => {
-    await c.support.setStatus({ ticketId: input.ticketId, status: input.status, actorId: c.agent.id });
+    await c.support.setStatus({ ticketId: input.ticketId, status: input.status, actorId: c.agent.id, context: c.context });
   }),
   linkCustomer: method(shape({ ticketId: uuid, customerId: nullable(filled(200)) }), async (input, c) => {
-    await c.support.linkCustomer({ ticketId: input.ticketId, customerId: input.customerId, actorId: c.agent.id });
+    await c.support.linkCustomer({ ticketId: input.ticketId, customerId: input.customerId, actorId: c.agent.id, context: c.context });
   }),
   changeContact: method(shape({ ticketId: uuid, address: text(320) }), async (input, c) => {
-    await c.support.changeContact({ ticketId: input.ticketId, address: input.address, actorId: c.agent.id });
+    await c.support.changeContact({ ticketId: input.ticketId, address: input.address, actorId: c.agent.id, context: c.context });
   }),
   retry: method(shape({ messageId: uuid }), async (input, c) => {
-    const message = await c.support.retry({ messageId: input.messageId, agentId: c.agent.id });
+    const message = await c.support.retry({ messageId: input.messageId, agentId: c.agent.id, context: c.context });
     return { id: message.id, deliveryStatus: message.deliveryStatus };
   }),
   upload: method(
@@ -661,6 +705,7 @@ const agentMethods: Record<string, Method<AgentCall>> = {
           contentType: input.file.type,
           bytes: await bytesOf(input.file),
           uploadedBy: c.agent.id,
+          context: c.context,
         })
       ),
     "form"
@@ -675,6 +720,7 @@ const agentMethods: Record<string, Method<AgentCall>> = {
           contentType: input.file.type,
           bytes: await bytesOf(input.file),
           uploadedBy: c.agent.id,
+          context: c.context,
         })
       ),
     "form"
@@ -704,6 +750,7 @@ const agentMethods: Record<string, Method<AgentCall>> = {
         text: input.text,
         attachmentIds: input.attachmentIds,
         agentId: c.agent.id,
+        context: c.context,
       });
       return { ticketId: ticket.id };
     }
@@ -724,7 +771,18 @@ const agentMethods: Record<string, Method<AgentCall>> = {
   stats: method(shape({ from: date, to: date, responseTargetMinutes: optional(nullable(num(0, 100_000))) }), (input, c) =>
     c.support.stats({ from: input.from, to: input.to, responseTargetMinutes: input.responseTargetMinutes })
   ),
+  listAudit: method(shape({ ...auditFilters, cursor: optional(nullable(text(100))), limit: optional(int(1, 200)) }), (input, c) =>
+    c.support.listAudit({ ...input, agentId: c.agent.id, context: c.context })
+  ),
+  exportAudit: method(shape(auditFilters), (input, c) => c.support.exportAudit({ ...input, agentId: c.agent.id, context: c.context })),
+  getAuditSettings: plain((c) => c.support.getAuditSettings()),
+  updateAuditSettings: method(shape({ retentionDays: optional(int(1, 100_000)), views: optional(bool) }), (input, c) =>
+    c.support.updateAuditSettings({ retentionDays: input.retentionDays, views: input.views, agentId: c.agent.id, context: c.context })
+  ),
 };
+
+/** The signed-in agent and where the request came from: what every AI write takes. */
+const who = (c: AgentCall) => ({ actorId: c.agent.id, context: c.context });
 
 /** AI: `SupportAiClient`. */
 const aiMethods: Record<string, Method<AiCall>> = {
@@ -742,22 +800,23 @@ const aiMethods: Record<string, Method<AiCall>> = {
   }),
   updateSettings: method(
     shape({ guidance: optional(text(50_000)), topics: optional(list(text(200), 100)), draftOnArrival: optional(bool), selfServe: optional(bool) }),
-    (input, c) => c.ai.updateSettings({ guidance: input.guidance, topics: input.topics, draftOnArrival: input.draftOnArrival, selfServe: input.selfServe })
+    (input, c) =>
+      c.ai.updateSettings({ guidance: input.guidance, topics: input.topics, draftOnArrival: input.draftOnArrival, selfServe: input.selfServe, ...who(c) })
   ),
-  syncKnowledge: plain((c) => c.ai.syncKnowledge()),
+  syncKnowledge: plain((c) => c.ai.syncKnowledge(who(c))),
   refine: method(shape({ ticketId: uuid, text: text(20_000), instruction, language: optional(text(35)) }), (input, c) =>
-    c.ai.refine({ ticketId: input.ticketId, text: input.text, instruction: input.instruction, language: input.language })
+    c.ai.refine({ ticketId: input.ticketId, text: input.text, instruction: input.instruction, language: input.language, ...who(c) })
   ),
-  writeUp: method(shape({ ticketId: uuid, notes: text(20_000) }), (input, c) => c.ai.writeUp({ ticketId: input.ticketId, notes: input.notes })),
+  writeUp: method(shape({ ticketId: uuid, notes: text(20_000) }), (input, c) => c.ai.writeUp({ ticketId: input.ticketId, notes: input.notes, ...who(c) })),
   translate: method(shape({ messageId: uuid, to: optional(text(35)) }), (input, c) => c.ai.translate({ messageId: input.messageId, to: input.to })),
   transcribe: method(
     shape({ audio: file, language: optional(text(35)) }),
-    async (input, c) => ({ text: (await c.ai.transcribe({ audio: input.audio, language: input.language })).text }),
+    async (input, c) => ({ text: (await c.ai.transcribe({ audio: input.audio, language: input.language, ...who(c) })).text }),
     "form"
   ),
-  draft: method(shape({ ticketId: uuid }), (input, c) => c.ai.draft({ ticketId: input.ticketId })),
+  draft: method(shape({ ticketId: uuid }), (input, c) => c.ai.draft({ ticketId: input.ticketId, ...who(c) })),
   discardSuggestion: method(shape({ id: uuid }), async (input, c) => {
-    await c.ai.discardSuggestion(input.id);
+    await c.ai.discardSuggestion(input.id, c.agent.id, c.context);
   }),
   answerQuestions: method(
     shape({ ticketId: uuid, suggestionId: uuid, answers: list(shape({ question: text(300), answer: text(20_000), remember: bool }), 4) }),
@@ -766,11 +825,11 @@ const aiMethods: Record<string, Method<AiCall>> = {
         ticketId: input.ticketId,
         suggestionId: input.suggestionId,
         answers: input.answers.map((a) => ({ question: a.question, answer: a.answer, remember: a.remember })),
-        actorId: c.agent.id,
+        ...who(c),
       })
   ),
   setInsight: method(shape({ ticketId: uuid, topic: optional(text(100)), urgency: optional(oneOf("urgent", "high", "normal", "low")) }), (input, c) =>
-    c.ai.setInsight({ ticketId: input.ticketId, actorId: c.agent.id, topic: input.topic, urgency: input.urgency })
+    c.ai.setInsight({ ticketId: input.ticketId, topic: input.topic, urgency: input.urgency, ...who(c) })
   ),
   listApprovedAnswers: plain(async (c) => (await c.ai.listApprovedAnswers()).map(({ id, title, text, language }) => ({ id, title, text, language }))),
   saveApprovedAnswer: method(
@@ -790,26 +849,30 @@ const aiMethods: Record<string, Method<AiCall>> = {
         language: input.language,
         ticketId: input.ticketId,
         gapId: input.gapId,
-        actorId: c.agent.id,
+        ...who(c),
       });
       return { id: saved.id, title: saved.title, text: saved.text, language: saved.language };
     }
   ),
   deleteApprovedAnswer: method(shape({ id: uuid }), async (input, c) => {
-    await c.ai.deleteApprovedAnswer(input.id);
+    await c.ai.deleteApprovedAnswer(input.id, c.agent.id, c.context);
   }),
-  generaliseAnswer: method(shape({ ticketId: uuid, text: text(20_000) }), (input, c) => c.ai.generaliseAnswer({ ticketId: input.ticketId, text: input.text })),
+  generaliseAnswer: method(shape({ ticketId: uuid, text: text(20_000) }), (input, c) =>
+    c.ai.generaliseAnswer({ ticketId: input.ticketId, text: input.text, ...who(c) })
+  ),
   listGuidanceSuggestions: plain((c) => c.ai.listGuidanceSuggestions()),
   decideGuidanceSuggestion: method(shape({ id: uuid, accept: bool, rule: optional(text(2000)) }), async (input, c) => {
-    await c.ai.decideGuidanceSuggestion({ id: input.id, accept: input.accept, rule: input.rule, actorId: c.agent.id });
+    await c.ai.decideGuidanceSuggestion({ id: input.id, accept: input.accept, rule: input.rule, ...who(c) });
   }),
   listGaps: plain(async (c) =>
     (await c.ai.listGaps()).map(({ id, theme, count, lastSeenAt, tickets }) => ({ id, theme, count, lastSeenAt, tickets }))
   ),
   dismissGap: method(shape({ id: uuid }), async (input, c) => {
-    await c.ai.dismissGap({ id: input.id, actorId: c.agent.id });
+    await c.ai.dismissGap({ id: input.id, ...who(c) });
   }),
-  draftArticle: method(articleFrom, (input, c) => c.ai.draftArticle("gapId" in input ? { gapId: input.gapId } : { ticketIds: input.ticketIds })),
+  draftArticle: method(articleFrom, (input, c) =>
+    c.ai.draftArticle("gapId" in input ? { gapId: input.gapId, ...who(c) } : { ticketIds: input.ticketIds, ...who(c) })
+  ),
   listActions: method(shape({ ticketId: uuid }), (input, c) => c.ai.ticketActions({ ticketId: input.ticketId })),
   runAction: method(
     shape({ ticketId: uuid, action: filled(63), input: record, suggestionId: optional(nullable(uuid)), text: optional(text(20_000)) }),
@@ -818,9 +881,9 @@ const aiMethods: Record<string, Method<AiCall>> = {
         ticketId: input.ticketId,
         action: input.action,
         input: input.input,
-        actorId: c.agent.id,
         suggestionId: input.suggestionId,
         text: input.text,
+        ...who(c),
       });
       return { run: { id: run.id, status: run.status, summary: run.summary, data: run.data ?? null }, text: rewritten };
     }
@@ -830,61 +893,61 @@ const aiMethods: Record<string, Method<AiCall>> = {
       ticketId: input.ticketId,
       suggestionId: input.suggestionId,
       action: input.action,
-      actorId: c.agent.id,
       text: input.text,
+      ...who(c),
     });
     return { text: result.text };
   }),
-  setActionEnabled: method(shape({ name: filled(63), enabled: bool }), (input, c) => c.ai.setActionEnabled({ name: input.name, enabled: input.enabled })),
+  setActionEnabled: method(shape({ name: filled(63), enabled: bool }), (input, c) => c.ai.setActionEnabled({ name: input.name, enabled: input.enabled, ...who(c) })),
   getAutopilot: plain((c) => c.ai.getAutopilot()),
   setAutopilotTopic: method(shape({ topic: filled(100), on: bool, mode: optional(oneOf("hold", "immediate")) }), (input, c) =>
-    c.ai.setAutopilotTopic({ topic: input.topic, on: input.on, mode: input.mode, actorId: c.agent.id })
+    c.ai.setAutopilotTopic({ topic: input.topic, on: input.on, mode: input.mode, ...who(c) })
   ),
   setAutopilot: method(
     shape({ stopped: optional(bool), minDrafts: optional(nullable(int(1, 10_000))), minRate: optional(nullable(num(0, 1))) }),
-    (input, c) => c.ai.setAutopilot({ stopped: input.stopped, minDrafts: input.minDrafts, minRate: input.minRate, actorId: c.agent.id })
+    (input, c) => c.ai.setAutopilot({ stopped: input.stopped, minDrafts: input.minDrafts, minRate: input.minRate, ...who(c) })
   ),
   autopilotExamples: method(shape({ topic: filled(100), only: optional(oneOf("changed")) }), (input, c) =>
     c.ai.autopilotExamples({ topic: input.topic, only: input.only })
   ),
   holdAutopilotReply: method(shape({ suggestionId: uuid }), async (input, c) => {
-    await c.ai.holdAutopilotReply({ suggestionId: input.suggestionId, actorId: c.agent.id });
+    await c.ai.holdAutopilotReply({ suggestionId: input.suggestionId, ...who(c) });
   }),
   flagAutopilotReply: method(shape({ suggestionId: uuid, note: optional(text(2000)) }), async (input, c) => {
-    await c.ai.flagAutopilotReply({ suggestionId: input.suggestionId, actorId: c.agent.id, note: input.note });
+    await c.ai.flagAutopilotReply({ suggestionId: input.suggestionId, note: input.note, ...who(c) });
   }),
   insights: method(shape({ from: date, to: date }), (input, c) => c.ai.insights({ from: input.from, to: input.to })),
   listSpikes: plain((c) => c.ai.listSpikes()),
   acknowledgeSpike: method(shape({ id: uuid }), async (input, c) => {
-    await c.ai.acknowledgeSpike({ id: input.id, actorId: c.agent.id });
+    await c.ai.acknowledgeSpike({ id: input.id, ...who(c) });
   }),
   draftOpening: method(
     shape({ intent: text(2000), customerId: optional(nullable(filled(200))), contactId: optional(nullable(uuid)), channelId: optional(text(100)) }),
-    (input, c) => c.ai.draftOpening({ intent: input.intent, customerId: input.customerId, contactId: input.contactId, channelId: input.channelId })
+    (input, c) => c.ai.draftOpening({ intent: input.intent, customerId: input.customerId, contactId: input.contactId, channelId: input.channelId, ...who(c) })
   ),
   listOutreach: method(shape({ sent: optional(bool) }), (input, c) => c.ai.listOutreach({ sent: input.sent })),
   sendOutreach: method(shape({ id: uuid, subject: optional(text(200)), text: optional(text(20_000)) }), async (input, c) => {
-    const sent = await c.ai.sendOutreach({ id: input.id, actorId: c.agent.id, subject: input.subject, text: input.text });
+    const sent = await c.ai.sendOutreach({ id: input.id, subject: input.subject, text: input.text, ...who(c) });
     return { ticketId: sent.ticketId };
   }),
   dismissOutreach: method(shape({ id: uuid }), async (input, c) => {
-    await c.ai.dismissOutreach({ id: input.id, actorId: c.agent.id });
+    await c.ai.dismissOutreach({ id: input.id, ...who(c) });
   }),
   holdOutreach: method(shape({ id: uuid }), async (input, c) => {
-    await c.ai.holdOutreach({ id: input.id, actorId: c.agent.id });
+    await c.ai.holdOutreach({ id: input.id, ...who(c) });
   }),
   flagOutreach: method(shape({ id: uuid, note: optional(text(2000)) }), async (input, c) => {
-    await c.ai.flagOutreach({ id: input.id, actorId: c.agent.id, note: input.note });
+    await c.ai.flagOutreach({ id: input.id, note: input.note, ...who(c) });
   }),
   getOutreachKinds: plain((c) => c.ai.getOutreachKinds()),
-  setOutreachKind: method(shape({ kind: filled(60), on: bool }), (input, c) => c.ai.setOutreachKind({ kind: input.kind, on: input.on, actorId: c.agent.id })),
-  previewBroadcast: method(shape({ spikeId: uuid }), (input, c) => c.ai.previewBroadcast({ spikeId: input.spikeId })),
+  setOutreachKind: method(shape({ kind: filled(60), on: bool }), (input, c) => c.ai.setOutreachKind({ kind: input.kind, on: input.on, ...who(c) })),
+  previewBroadcast: method(shape({ spikeId: uuid }), (input, c) => c.ai.previewBroadcast({ spikeId: input.spikeId, ...who(c) })),
   draftBroadcast: method(shape({ spikeId: uuid, intent: text(2000) }), async (input, c) => {
-    const draft = await c.ai.draftBroadcast({ spikeId: input.spikeId, intent: input.intent });
+    const draft = await c.ai.draftBroadcast({ spikeId: input.spikeId, intent: input.intent, ...who(c) });
     return { subject: draft.subject, text: draft.text };
   }),
   sendBroadcast: method(shape({ spikeId: uuid, subject: text(200), text: text(20_000) }), (input, c) =>
-    c.ai.sendBroadcast({ spikeId: input.spikeId, subject: input.subject, text: input.text, actorId: c.agent.id })
+    c.ai.sendBroadcast({ spikeId: input.spikeId, subject: input.subject, text: input.text, ...who(c) })
   ),
 };
 
@@ -956,20 +1019,23 @@ const portalMethods: Record<string, Method<PortalCall>> = {
 };
 
 /** The `support.ai` methods this route calls, as `supportAi()` defines them. */
+/** The agent behind an AI call, and where the request came from. */
+type Who = { actorId: string; context?: RequestContext | null };
+
 type SupportAiMethods = {
   getSettings(): Promise<{ guidance: string; topics: string[]; draftOnArrival: boolean; selfServe: boolean }>;
-  updateSettings(patch: { guidance?: string; topics?: string[]; draftOnArrival?: boolean; selfServe?: boolean }): Promise<unknown>;
+  updateSettings(patch: { guidance?: string; topics?: string[]; draftOnArrival?: boolean; selfServe?: boolean } & Who): Promise<unknown>;
   listKnowledgeSources(): Promise<unknown>;
-  syncKnowledge(): Promise<unknown>;
+  syncKnowledge(input: Who): Promise<unknown>;
   listActions(): Promise<unknown>;
-  refine(input: { ticketId: string; text: string; instruction: "shorter" | "friendlier" | "formal" | "translate" | { custom: string }; language?: string }): Promise<unknown>;
-  writeUp(input: { ticketId: string; notes: string }): Promise<unknown>;
+  refine(input: { ticketId: string; text: string; instruction: "shorter" | "friendlier" | "formal" | "translate" | { custom: string }; language?: string } & Who): Promise<unknown>;
+  writeUp(input: { ticketId: string; notes: string } & Who): Promise<unknown>;
   translate(input: { messageId: string; to?: string }): Promise<unknown>;
-  transcribe(input: { audio: Blob; language?: string }): Promise<{ text: string }>;
-  draft(input: { ticketId: string }): Promise<unknown>;
-  discardSuggestion(id: string): Promise<unknown>;
-  answerQuestions(input: { ticketId: string; suggestionId: string; answers: { question: string; answer: string; remember: boolean }[]; actorId: string }): Promise<unknown>;
-  setInsight(input: { ticketId: string; actorId: string; topic?: string; urgency?: Urgency }): Promise<unknown>;
+  transcribe(input: { audio: Blob; language?: string } & Who): Promise<{ text: string }>;
+  draft(input: { ticketId: string } & Who): Promise<unknown>;
+  discardSuggestion(id: string, actorId: string, context?: RequestContext | null): Promise<unknown>;
+  answerQuestions(input: { ticketId: string; suggestionId: string; answers: { question: string; answer: string; remember: boolean }[] } & Who): Promise<unknown>;
+  setInsight(input: { ticketId: string; topic?: string; urgency?: Urgency } & Who): Promise<unknown>;
   listApprovedAnswers(): Promise<{ id: string; title: string; text: string; language: string | null }[]>;
   saveApprovedAnswer(input: {
     id?: string;
@@ -978,44 +1044,42 @@ type SupportAiMethods = {
     language?: string | null;
     ticketId?: string | null;
     gapId?: string | null;
-    actorId: string;
-  }): Promise<{ id: string; title: string; text: string; language: string | null }>;
-  deleteApprovedAnswer(id: string): Promise<unknown>;
-  generaliseAnswer(input: { ticketId: string; text: string }): Promise<unknown>;
+  } & Who): Promise<{ id: string; title: string; text: string; language: string | null }>;
+  deleteApprovedAnswer(id: string, actorId: string, context?: RequestContext | null): Promise<unknown>;
+  generaliseAnswer(input: { ticketId: string; text: string } & Who): Promise<unknown>;
   listGuidanceSuggestions(): Promise<unknown>;
-  decideGuidanceSuggestion(input: { id: string; accept: boolean; rule?: string; actorId: string }): Promise<unknown>;
+  decideGuidanceSuggestion(input: { id: string; accept: boolean; rule?: string } & Who): Promise<unknown>;
   listGaps(): Promise<{ id: string; theme: string; count: number; lastSeenAt: Date | null; tickets: unknown[] }[]>;
-  dismissGap(input: { id: string; actorId: string }): Promise<unknown>;
-  draftArticle(input: { gapId: string } | { ticketIds: string[] }): Promise<unknown>;
+  dismissGap(input: { id: string } & Who): Promise<unknown>;
+  draftArticle(input: ({ gapId: string } | { ticketIds: string[] }) & Who): Promise<unknown>;
   ticketActions(input: { ticketId: string }): Promise<unknown>;
   runAction(input: {
     ticketId: string;
     action: string;
     input: unknown;
-    actorId: string;
     suggestionId?: string | null;
     text?: string;
-  }): Promise<{ run: { id: string; status: string; summary: string | null; data?: unknown }; text: string | null }>;
-  declineAction(input: { ticketId: string; suggestionId: string; action: string; actorId: string; text?: string }): Promise<{ text: string | null }>;
-  setActionEnabled(input: { name: string; enabled: boolean }): Promise<unknown>;
+  } & Who): Promise<{ run: { id: string; status: string; summary: string | null; data?: unknown }; text: string | null }>;
+  declineAction(input: { ticketId: string; suggestionId: string; action: string; text?: string } & Who): Promise<{ text: string | null }>;
+  setActionEnabled(input: { name: string; enabled: boolean } & Who): Promise<unknown>;
   getAutopilot(): Promise<unknown>;
-  setAutopilotTopic(input: { topic: string; on: boolean; mode?: "hold" | "immediate"; actorId: string }): Promise<unknown>;
-  setAutopilot(input: { stopped?: boolean; minDrafts?: number | null; minRate?: number | null; actorId: string }): Promise<unknown>;
+  setAutopilotTopic(input: { topic: string; on: boolean; mode?: "hold" | "immediate" } & Who): Promise<unknown>;
+  setAutopilot(input: { stopped?: boolean; minDrafts?: number | null; minRate?: number | null } & Who): Promise<unknown>;
   autopilotExamples(input: { topic: string; only?: "changed" }): Promise<unknown>;
-  holdAutopilotReply(input: { suggestionId: string; actorId: string }): Promise<unknown>;
-  flagAutopilotReply(input: { suggestionId: string; actorId: string; note?: string }): Promise<unknown>;
+  holdAutopilotReply(input: { suggestionId: string } & Who): Promise<unknown>;
+  flagAutopilotReply(input: { suggestionId: string; note?: string } & Who): Promise<unknown>;
   insights(input: { from: Date; to: Date }): Promise<unknown>;
   listSpikes(): Promise<unknown>;
-  acknowledgeSpike(input: { id: string; actorId: string }): Promise<unknown>;
-  draftOpening(input: { intent: string; customerId?: string | null; contactId?: string | null; channelId?: string }): Promise<unknown>;
+  acknowledgeSpike(input: { id: string } & Who): Promise<unknown>;
+  draftOpening(input: { intent: string; customerId?: string | null; contactId?: string | null; channelId?: string } & Who): Promise<unknown>;
   listOutreach(input: { sent?: boolean }): Promise<unknown>;
-  sendOutreach(input: { id: string; actorId: string; subject?: string; text?: string }): Promise<{ ticketId: string }>;
-  dismissOutreach(input: { id: string; actorId: string }): Promise<unknown>;
-  holdOutreach(input: { id: string; actorId: string }): Promise<unknown>;
-  flagOutreach(input: { id: string; actorId: string; note?: string }): Promise<unknown>;
+  sendOutreach(input: { id: string; subject?: string; text?: string } & Who): Promise<{ ticketId: string }>;
+  dismissOutreach(input: { id: string } & Who): Promise<unknown>;
+  holdOutreach(input: { id: string } & Who): Promise<unknown>;
+  flagOutreach(input: { id: string; note?: string } & Who): Promise<unknown>;
   getOutreachKinds(): Promise<unknown>;
-  setOutreachKind(input: { kind: string; on: boolean; actorId: string }): Promise<unknown>;
-  previewBroadcast(input: { spikeId: string }): Promise<unknown>;
-  draftBroadcast(input: { spikeId: string; intent: string }): Promise<{ subject: string; text: string }>;
-  sendBroadcast(input: { spikeId: string; subject: string; text: string; actorId: string }): Promise<unknown>;
+  setOutreachKind(input: { kind: string; on: boolean } & Who): Promise<unknown>;
+  previewBroadcast(input: { spikeId: string } & Who): Promise<unknown>;
+  draftBroadcast(input: { spikeId: string; intent: string } & Who): Promise<{ subject: string; text: string }>;
+  sendBroadcast(input: { spikeId: string; subject: string; text: string } & Who): Promise<unknown>;
 };

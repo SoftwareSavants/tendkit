@@ -151,6 +151,23 @@ try {
     await agent.getByText("Follow-ups are off for this ticket").waitFor();
     await agent.getByText(/turned follow-ups off/).waitFor();
   });
+
+  await step("audit log: the admin filters it and changes how long it is kept", async () => {
+    await agent.goto(`${base}/inbox/audit`);
+    await agent.getByRole("heading", { name: "Audit log" }).waitFor();
+    await agent.getByRole("cell", { name: "Changed follow-up settings" }).first().waitFor();
+    await agent.getByRole("combobox", { name: "What" }).click();
+    await agent.getByRole("option", { name: "Settings" }).click();
+    await agent.getByRole("listbox").waitFor({ state: "hidden" });
+    await agent.getByRole("cell", { name: "Changed follow-up settings" }).first().waitFor();
+    if (await agent.getByRole("cell", { name: "Replied" }).count()) throw new Error("The Settings filter still shows replies");
+    await agent.getByRole("spinbutton", { name: "Keep entries for" }).fill("400");
+    await agent.getByRole("button", { name: "Save", exact: true }).click();
+    await agent.getByText("Saved", { exact: true }).waitFor();
+    const download = agent.waitForEvent("download");
+    await agent.getByRole("button", { name: "Export CSV" }).click();
+    if (!(await download).suggestedFilename().endsWith(".csv")) throw new Error("The export isn't a CSV file");
+  });
 } catch (error) {
   await agent.screenshot({ path: "click-through-agent.png", fullPage: true }).catch(() => {});
   await customer.screenshot({ path: "click-through-customer.png", fullPage: true }).catch(() => {});

@@ -186,7 +186,7 @@ describe("learning from corrections", () => {
     await t.corrected("lucas@lumen.test", "Where did the refund go?", LUMEN_SENT, "Refund");
     await t.corrected("emma@northwind.test", "And the second refund?", "It went back to the same card as the first one, as every refund does.", "Refund two");
     const again = await t.ask("yusuf@northwind.test", "Where is the refund?", "Refund");
-    await t.support.ai.discardSuggestion((await t.support.getTicket(again, "agent_a")).suggestion!.id);
+    await t.support.ai.discardSuggestion((await t.support.getTicket(again, "agent_a")).suggestion!.id, "agent_a");
     for (let day = 0; day < 4; day++) {
       t.advance(DAY);
       const run = await t.support.runScheduled();
@@ -213,7 +213,7 @@ describe("approved answers", () => {
     const ticketId = await t.ask("emma@northwind.test", "Our payout hasn't arrived.", "Payout");
     await t.support.reply({ ticketId, agentId: "agent_a", text: SENT });
 
-    const general = await t.support.ai.generaliseAnswer({ ticketId, text: SENT });
+    const general = await t.support.ai.generaliseAnswer({ ticketId, text: SENT, actorId: "agent_a" });
     expect(asked!.prompt).toContain("Our payout hasn't arrived.");
     expect(general).toEqual({
       title: "When will my payout arrive?",
@@ -257,7 +257,7 @@ describe("approved answers", () => {
       ["Délai de virement", "fr", "agent_a"],
       ["Payout timing", null, "agent_a"],
     ]);
-    await t.support.ai.deleteApprovedAnswer(answer.id);
+    await t.support.ai.deleteApprovedAnswer(answer.id, "agent_a");
     await t.ask("emma@northwind.test", "Still no payout.", "Payout again");
     expect(t.drafts().at(-1)!.system).not.toContain("<approved_answers>");
   });
@@ -357,7 +357,7 @@ describe("gaps", () => {
     t.advance(HOUR);
     const lucas = await t.ask("lucas@lumen.test", "Do we save anything by paying yearly?", "Yearly plan");
     const jordan = await t.ask("jordan@elsewhere.test", "What are the API rate limits?", "Rate limits");
-    await t.support.ai.discardSuggestion((await t.support.getTicket(jordan, "agent_a")).suggestion!.id);
+    await t.support.ai.discardSuggestion((await t.support.getTicket(jordan, "agent_a")).suggestion!.id, "agent_a");
     // A draft the agent used isn't a gap.
     const used = await t.ask("yusuf@northwind.test", "Payout late?", "Payout");
     await t.support.reply({ ticketId: used, agentId: "agent_a", text: DRAFT.text, suggestionId: (await t.support.getTicket(used, "agent_a")).suggestion!.id });
@@ -391,7 +391,7 @@ describe("gaps", () => {
     const t = await setupMemory(script);
     await t.ask("emma@northwind.test", "Is there a discount for annual billing?", "Annual billing");
     const jordan = await t.ask("jordan@elsewhere.test", "What are the API rate limits?", "Rate limits");
-    await t.support.ai.discardSuggestion((await t.support.getTicket(jordan, "agent_a")).suggestion!.id);
+    await t.support.ai.discardSuggestion((await t.support.getTicket(jordan, "agent_a")).suggestion!.id, "agent_a");
     t.advance(DAY);
     await t.support.runScheduled();
     const gaps = await t.support.ai.listGaps();
@@ -403,7 +403,7 @@ describe("gaps", () => {
     expect(await t.support.ai.listGaps()).toEqual([]);
 
     const more = await t.ask("lucas@lumen.test", "What are your API rate limits?", "Limits");
-    await t.support.ai.discardSuggestion((await t.support.getTicket(more, "agent_a")).suggestion!.id);
+    await t.support.ai.discardSuggestion((await t.support.getTicket(more, "agent_a")).suggestion!.id, "agent_a");
     await t.ask("yusuf@northwind.test", "Annual billing discount?", "Annual");
     t.advance(DAY);
     await t.support.runScheduled();
@@ -421,11 +421,11 @@ describe("gaps", () => {
     await t.support.runScheduled();
     const [gap] = await t.support.ai.listGaps();
 
-    await expect(t.support.ai.draftArticle({ gapId: gap!.id })).rejects.toMatchObject({ code: "invalid" });
+    await expect(t.support.ai.draftArticle({ gapId: gap!.id, actorId: "agent_a" })).rejects.toMatchObject({ code: "invalid" });
     expect(t.calls("article")).toHaveLength(0);
 
     await t.support.reply({ ticketId: emma, agentId: "agent_a", text: "Yes, paying yearly gives you two months free. Switch in Settings, then Billing." });
-    const article = await t.support.ai.draftArticle({ gapId: gap!.id });
+    const article = await t.support.ai.draftArticle({ gapId: gap!.id, actorId: "agent_a" });
     expect(article).toEqual({
       title: "Is there a discount for annual billing?",
       markdown: "Yes: paying yearly gives you two months free.\n\n## How to switch\n\nOpen Settings, then Billing.",
@@ -435,6 +435,6 @@ describe("gaps", () => {
     // Only the answered ticket teaches the article.
     expect(call!.prompt.match(/<conversation/g)).toHaveLength(1);
 
-    await expect(t.support.ai.draftArticle({ ticketIds: [emma] })).resolves.toMatchObject({ title: "Is there a discount for annual billing?" });
+    await expect(t.support.ai.draftArticle({ ticketIds: [emma], actorId: "agent_a" })).resolves.toMatchObject({ title: "Is there a discount for annual billing?" });
   });
 });

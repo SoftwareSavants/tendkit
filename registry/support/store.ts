@@ -16,6 +16,7 @@ import type {
 import type { ChannelState } from "./channel";
 import type { PeriodBreakdown, PeriodTotals, StatsRange } from "./insights";
 import type { FollowUpSettings } from "./follow-ups";
+import type { AuditActor, AuditEntry, AuditSettings, NewAuditEntry } from "./audit";
 
 /**
  * Everything the service needs from a database. `postgres/store.ts` implements it with Drizzle;
@@ -165,7 +166,37 @@ export interface SupportStore {
     started: boolean;
     limit: number;
   }): Promise<{ ticket: Ticket; followUp: FollowUpState | null }[]>;
+
+  /*
+   * The audit log (`0014_audit.sql`): inserts only, and deletes past the retention. Inside
+   * `transaction`, an entry is written with the change it records; a failed insert must not undo
+   * that change (Postgres: a savepoint).
+   */
+
+  insertAudit(entry: NewAuditEntry): Promise<void>;
+  /** Inserts a "ticket.viewed" entry unless the same agent has one on the same ticket at or after `since`. False when it didn't. */
+  insertAuditView(entry: NewAuditEntry, since: Date): Promise<boolean>;
+  /** Newest first, then by id. `before`: only entries older than that cursor position. */
+  listAudit(query: AuditQuery): Promise<AuditEntry[]>;
+  /** Deletes the entries recorded before `before`. Returns how many. */
+  deleteAudit(before: Date): Promise<number>;
+  /** The saved audit settings, or null when nobody has saved any. */
+  getAuditSettings(): Promise<AuditSettings | null>;
+  saveAuditSettings(settings: AuditSettings, by: string, at: Date): Promise<void>;
 }
+
+export type AuditQuery = {
+  agentId?: string;
+  actor?: AuditActor;
+  /** An action, or with a trailing ".", every action that starts with it ("settings."). */
+  action?: string;
+  /** Entries whose target or ticket is this id. */
+  target?: string;
+  from?: Date;
+  to?: Date;
+  before?: { at: Date; id: string };
+  limit: number;
+};
 
 export type FollowUpPatch = Partial<Pick<FollowUpState, "baseAt" | "step" | "lastSentAt" | "dueAt" | "nextAt" | "off" | "changedBy" | "stopped">>;
 

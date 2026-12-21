@@ -222,7 +222,7 @@ describe("the alert waits for Copilot's draft", () => {
     expect(arrivals(notified)).toMatchObject([{ type: "ticket.created", suggestion: null }]);
 
     const t = await setupDrafting();
-    await t.support.ai.updateSettings({ draftOnArrival: false });
+    await t.support.ai.updateSettings({ draftOnArrival: false, actorId: "agent_a" });
     await t.receive();
     expect(arrivals(t.notifications)).toMatchObject([{ type: "ticket.created", suggestion: null }]);
   });

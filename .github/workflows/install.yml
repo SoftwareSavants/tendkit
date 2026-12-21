@@ -91,6 +91,7 @@ jobs:
           for i in $(seq 60); do curl -fs -o /dev/null "$URL" && break; sleep 1; done
           echo "AGENT_COOKIE=$(node "$GITHUB_WORKSPACE/tests/install/session-cookie.mjs" user_emma)" >> "$GITHUB_ENV"
           echo "CUSTOMER_COOKIE=$(node "$GITHUB_WORKSPACE/tests/install/session-cookie.mjs" user_priya)" >> "$GITHUB_ENV"
+          echo "VIEWER_COOKIE=$(node "$GITHUB_WORKSPACE/tests/install/session-cookie.mjs" user_daniel)" >> "$GITHUB_ENV"
 
       - name: Portal, inbox, reply, files and cron over HTTP
         run: node tests/install/smoke.mjs "$URL"

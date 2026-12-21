@@ -213,7 +213,7 @@ describe("understanding and drafting", () => {
 
   it("only understands, without drafting, when draft on arrival is off, and drafts on request", async () => {
     const t = await setupAi();
-    await t.support.ai.updateSettings({ draftOnArrival: false });
+    await t.support.ai.updateSettings({ draftOnArrival: false, actorId: "agent_a" });
     const ticketId = await t.receive();
     await t.support.runScheduled();
     const detail = await t.support.getTicket(ticketId, "agent_a");
@@ -221,7 +221,7 @@ describe("understanding and drafting", () => {
     expect(detail.suggestion).toBeNull();
     expect(t.main.calls).toHaveLength(0);
 
-    const suggestion = await t.support.ai.draft({ ticketId });
+    const suggestion = await t.support.ai.draft({ ticketId, actorId: "agent_a" });
     expect(suggestion).toMatchObject({ kind: "draft", status: "pending" });
     expect((await t.support.getTicket(ticketId, "agent_a")).suggestion!.id).toBe(suggestion.id);
   });
@@ -395,7 +395,7 @@ describe("what the agent did with a draft", () => {
 
   it("records a discarded draft, and one the agent answered without", async () => {
     const first = await drafted();
-    await first.t.support.ai.discardSuggestion(first.suggestion.id);
+    await first.t.support.ai.discardSuggestion(first.suggestion.id, "agent_a");
     expect((await first.t.aiStore.getSuggestion(first.suggestion.id))!.status).toBe("discarded");
     expect((await openTickets(first.t)).items[0]!.draftReady).toBe(false);
 
@@ -466,24 +466,24 @@ describe("refining", () => {
     await t.support.runScheduled();
     const mainBefore = t.main.calls.length;
 
-    expect(await t.support.ai.refine({ ticketId, text: "We sent it Monday.", instruction: "shorter" })).toEqual({ text: "REWRITTEN" });
+    expect(await t.support.ai.refine({ ticketId, text: "We sent it Monday.", instruction: "shorter", actorId: "agent_a" })).toEqual({ text: "REWRITTEN" });
     expect(t.fast.calls.at(-1)!.prompt).toContain("We sent it Monday.");
     expect(t.fast.calls.at(-1)!.system).toContain("Never promise a payout date we can't see.");
 
-    await t.support.ai.refine({ ticketId, text: "We sent it Monday.", instruction: "translate" });
+    await t.support.ai.refine({ ticketId, text: "We sent it Monday.", instruction: "translate", actorId: "agent_a" });
     expect(t.fast.calls.at(-1)!.prompt).toContain("Translate it into this language: es.");
-    await t.support.ai.refine({ ticketId, text: "We sent it Monday.", instruction: { custom: "mention the reference number" } });
+    await t.support.ai.refine({ ticketId, text: "We sent it Monday.", instruction: { custom: "mention the reference number" }, actorId: "agent_a" });
     expect(t.fast.calls.at(-1)!.prompt).toContain("mention the reference number");
     expect(t.main.calls).toHaveLength(mainBefore);
 
-    expect(await t.support.ai.writeUp({ ticketId, notes: "bank rejected, resend tmrw" })).toEqual({ text: "WRITTEN UP" });
+    expect(await t.support.ai.writeUp({ ticketId, notes: "bank rejected, resend tmrw", actorId: "agent_a" })).toEqual({ text: "WRITTEN UP" });
     const writeUp = t.main.calls.at(-1)!;
     expect(writeUp.prompt).toContain("bank rejected, resend tmrw");
     // Same cached prefix as a draft, and this customer's facts.
     expect(writeUp.system).toBe(t.main.calls[0]!.system);
     expect(writeUp.prompt).toContain("$1,240.00, sent Monday");
 
-    await expect(t.support.ai.refine({ ticketId, text: " ", instruction: "shorter" })).rejects.toThrow("Write something first.");
+    await expect(t.support.ai.refine({ ticketId, text: " ", instruction: "shorter", actorId: "agent_a" })).rejects.toThrow("Write something first.");
   });
 
   it("translates a customer's message for the agent", async () => {
@@ -518,11 +518,11 @@ describe("voice", () => {
     const t = await setupAi({
       ai: { transcriptionModel: stt.model, transcriptionOptions: ({ language }) => ({ acme: { ...(language ? { language } : {}) } }) },
     });
-    expect(await t.support.ai.transcribe({ audio: wav() })).toEqual({ text: "dites-lui que la vérification est en cours", language: "fr" });
+    expect(await t.support.ai.transcribe({ audio: wav(), actorId: "agent_a" })).toEqual({ text: "dites-lui que la vérification est en cours", language: "fr" });
     expect(stt.calls[0]).toEqual({ bytes: 76, mediaType: "audio/wav", providerOptions: { acme: {} } });
 
-    await t.support.ai.transcribe({ audio: new Blob([wav()], { type: "audio/wav" }), language: " fr " });
-    await t.support.ai.transcribe({ audio: wav().buffer as ArrayBuffer });
+    await t.support.ai.transcribe({ audio: new Blob([wav()], { type: "audio/wav" }), language: " fr ", actorId: "agent_a" });
+    await t.support.ai.transcribe({ audio: wav().buffer as ArrayBuffer, actorId: "agent_a" });
     expect(stt.calls.map((c) => c.bytes)).toEqual([76, 76, 76]);
     expect(stt.calls[1]!.providerOptions).toEqual({ acme: { language: "fr" } });
     // Speech goes to the transcription model only: no language model saw it.
@@ -533,12 +533,12 @@ describe("voice", () => {
   it("refuses empty and oversized recordings before they reach the provider, and says so when no model is set", async () => {
     const stt = listening("unused");
     const t = await setupAi({ ai: { transcriptionModel: stt.model } });
-    await expect(t.support.ai.transcribe({ audio: new Uint8Array(0) })).rejects.toThrow("The recording is empty.");
-    await expect(t.support.ai.transcribe({ audio: new Uint8Array(10 * 1024 * 1024 + 1) })).rejects.toMatchObject({ code: "too_large" });
+    await expect(t.support.ai.transcribe({ audio: new Uint8Array(0), actorId: "agent_a" })).rejects.toThrow("The recording is empty.");
+    await expect(t.support.ai.transcribe({ audio: new Uint8Array(10 * 1024 * 1024 + 1), actorId: "agent_a" })).rejects.toMatchObject({ code: "too_large" });
     expect(stt.calls).toHaveLength(0);
 
     const without = await setupAi();
-    await expect(without.support.ai.transcribe({ audio: wav() })).rejects.toThrow("Voice needs a transcription model.");
+    await expect(without.support.ai.transcribe({ audio: wav(), actorId: "agent_a" })).rejects.toThrow("Voice needs a transcription model.");
   });
 });
 
@@ -553,14 +553,14 @@ describe("knowledge", () => {
       { id: "chargebacks.md", title: "Chargebacks", text: "Reply within 7 days." },
     ];
     t.advance(HOUR);
-    const result = await t.support.ai.syncKnowledge();
+    const result = await t.support.ai.syncKnowledge({ actorId: "agent_a" });
     expect(result.sources).toEqual([{ id: "docs", articles: 2, added: 1, updated: 1, removed: 1 }]);
     const stored = await t.aiStore.listKnowledge();
     expect(stored.map((a) => `${a.sourceId}/${a.articleId}`)).toEqual(["docs/chargebacks.md", "docs/payouts.md"]);
     expect(await t.support.ai.listKnowledgeSources()).toEqual([{ id: "docs", articles: 2, syncedAt: t.now() }]);
 
     // Nothing changed: nothing is rewritten.
-    expect((await t.support.ai.syncKnowledge()).sources[0]).toMatchObject({ added: 0, updated: 0, removed: 0 });
+    expect((await t.support.ai.syncKnowledge({ actorId: "agent_a" })).sources[0]).toMatchObject({ added: 0, updated: 0, removed: 0 });
   });
 
   it("syncs once a day from the schedule and keeps the old articles when a source is down", async () => {
@@ -615,10 +615,10 @@ describe("knowledge", () => {
 describe("settings", () => {
   it("cleans topics and refuses oversized guidance", async () => {
     const t = await setupAi();
-    const saved = await t.support.ai.updateSettings({ topics: [" Billing ", "billing", "Payouts", "", "Other"] });
+    const saved = await t.support.ai.updateSettings({ topics: [" Billing ", "billing", "Payouts", "", "Other"], actorId: "agent_a" });
     expect(saved.topics).toEqual(["billing", "Payouts"]);
     expect(await t.support.ai.getSettings()).toEqual({ guidance: "Never promise a payout date we can't see.", selfServe: false, topics: ["billing", "Payouts"], draftOnArrival: true });
-    await expect(t.support.ai.updateSettings({ guidance: "x".repeat(20_001) })).rejects.toThrow("under 20,000");
+    await expect(t.support.ai.updateSettings({ guidance: "x".repeat(20_001), actorId: "agent_a" })).rejects.toThrow("under 20,000");
   });
 });
 

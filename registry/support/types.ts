@@ -3,6 +3,8 @@
  * Nothing here knows about a database, a framework or a provider.
  */
 
+import type { SupportRole } from "./roles";
+
 export type TicketStatus = "open" | "waiting" | "solved" | "spam";
 
 /** inbound: from the customer. outbound: to the customer. note: internal, never sent. */
@@ -141,6 +143,11 @@ export type Agent = {
   email?: string | null;
   /** IANA, such as "Europe/Paris": the times an agent writes in a "send at 9" email are in it. Defaults to `createSupport({ timeZone })`. */
   timeZone?: string | null;
+  /**
+   * What they may do (see `roles.ts`): "admin", "agent" or "viewer". Left out, they have
+   * `createSupport`'s `defaultRole`, "admin" unless you set it, so an inbox without roles works as before.
+   */
+  role?: SupportRole | null;
 };
 
 /**

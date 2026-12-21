@@ -3,13 +3,13 @@
  * method posts to it with fetch, from your own origin, with the header the route asks for.
  *
  *   const session = await getSupportSession();
- *   <SupportProvider client={createSupportClient({ ai: session.ai })} viewerId={session.id} … />
+ *   <SupportProvider client={createSupportClient({ ai: session.ai })} viewerId={session.id} permissions={session.permissions} … />
  *
  * Dates go as ISO strings and come back as ISO strings, which the screens accept. A refused call
  * throws a `SupportApiError` whose message the screens show as it is.
  */
 
-import type { SupportAiClient, SupportClient, SupportPortalClient } from "./client";
+import type { SupportAiClient, SupportClient, SupportPortalClient, SupportSession } from "./client";
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -70,6 +70,10 @@ export function createSupportClient(options: SupportClientOptions = {}): Support
     listContacts: (input) => agent("listContacts", input),
     uploadForNewTicket: ({ file }) => agent("uploadForNewTicket", form({ file })),
     stats: (input) => agent("stats", input),
+    listAudit: (input) => agent("listAudit", input),
+    exportAudit: (input) => agent("exportAudit", input),
+    getAuditSettings: () => agent("getAuditSettings"),
+    updateAuditSettings: (input) => agent("updateAuditSettings", input),
   };
   if (options.ai) client.ai = aiClient(<T>(method: string, input?: unknown) => agent<T>(`ai/${method}`, input), options.transcribe === true);
   return client;
@@ -91,8 +95,11 @@ export function createSupportPortalClient(options: Pick<SupportClientOptions, "b
   };
 }
 
-/** The signed-in agent's id, for `viewerId`, and whether the server has AI. Throws for anyone who isn't an agent. */
-export function getSupportSession(options: Pick<SupportClientOptions, "baseUrl" | "fetch"> = {}): Promise<{ id: string; ai: boolean }> {
+/**
+ * The signed-in agent's id, for `viewerId`, whether the server has AI, and their role and
+ * permissions, for `permissions`. Throws for anyone who isn't an agent.
+ */
+export function getSupportSession(options: Pick<SupportClientOptions, "baseUrl" | "fetch"> = {}): Promise<SupportSession> {
   return caller(options)("agent/session");
 }
 

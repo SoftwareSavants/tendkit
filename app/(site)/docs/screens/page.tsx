@@ -56,6 +56,7 @@ export default function Screens() {
         { id: "writing-first", title: "Writing first" },
         { id: "send-later", title: "Send later" },
         { id: "follow-ups", title: "Follow-ups" },
+        { id: "audit-log", title: "Audit log" },
         { id: "ai", title: "AI" },
         { id: "translations", title: "Translations" },
       ]}
@@ -87,6 +88,7 @@ export default function Screens() {
         rows={[
           { name: "client", type: "SupportClient", required: true, description: "createSupportClient(), or your own implementation." },
           { name: "viewerId", type: "string", required: true, description: "The signed-in agent's id, as listAgents returns it. getSupportSession() returns it too." },
+          { name: "permissions", type: "SupportPermission[]", description: <>What the signed-in agent&apos;s role allows: getSupportSession() returns it. The screens leave out what it doesn&apos;t (a viewer gets the Note tab only, no status or assignee changes, no Copilot). Leave it out and every control shows; the server refuses what the role doesn&apos;t allow either way. See <Link href="/docs/roles">Roles and audit log</Link>.</> },
           { name: "inboxHref", type: "string", required: true, description: "Where the ticket screen's back link goes." },
           { name: "ticketHref", type: "(id) => string", required: true, description: "The URL of a ticket." },
           { name: "customerPanel", type: "(detail) => ReactNode", description: "Your own component next to every ticket. For a plain list of account details, return them from your directory's describeCustomer instead." },
@@ -161,8 +163,24 @@ export default function Screens() {
       <Props
         rows={[
           { name: "getFollowUpSettings", type: "() => Promise<FollowUpSettings>", description: "support.getFollowUpSettings." },
-          { name: "updateFollowUpSettings", type: "(Partial<FollowUpSettings>) => Promise<FollowUpSettings>", description: "support.updateFollowUpSettings with your signed-in agent's id. Decide on your server who may call it." },
+          { name: "updateFollowUpSettings", type: "(Partial<FollowUpSettings>) => Promise<FollowUpSettings>", description: "support.updateFollowUpSettings with your signed-in agent's id. Admins only." },
           { name: "setFollowUp", type: "({ ticketId, off?, at? }) => Promise<FollowUp | null>", description: "support.setFollowUp with your signed-in agent's id. Adds Change, Turn off and Turn on." },
+        ]}
+      />
+
+      <H2 id="audit-log">Audit log</H2>
+      <p>
+        Mount <code>SupportAuditLog</code> from <code>audit-log.tsx</code> on a page for admins (the starter&apos;s is at{" "}
+        <code>/inbox/audit</code>, linked for roles with the &quot;audit&quot; permission). It filters by who, what, a
+        ticket or item id and dates, shows 50 entries a page with Newer and Older, exports the same entries as CSV, and
+        sets how long entries are kept and whether ticket views are recorded. It shows when the client has{" "}
+        <code>listAudit</code>; <code>createSupportClient</code> has all four methods.
+      </p>
+      <Props
+        rows={[
+          { name: "listAudit", type: "(filters & { cursor?, limit? }) => Promise<{ items, next }>", description: "support.listAudit with your signed-in agent's id and the request's context." },
+          { name: "exportAudit", type: "(filters) => Promise<{ filename, csv, rows, truncated }>", description: "support.exportAudit. The export is itself recorded." },
+          { name: "getAuditSettings / updateAuditSettings", type: "", description: "Retention (30 to 3,650 days) and ticket views." },
         ]}
       />
 

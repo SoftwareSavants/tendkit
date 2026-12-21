@@ -9,8 +9,11 @@
 
 import type { SupportDirectory } from "@/lib/support/service";
 
-/** Development only. Your agents come from your users, such as those with an admin role. */
-export const DEVELOPMENT_AGENT = { id: "dev-agent", name: "Emma Clarke", email: "emma@northwind.test" };
+/**
+ * Development only. Your agents come from your users, such as those with an admin role. Each
+ * one's `role` is "admin", "agent" or "viewer"; an agent without one is an admin.
+ */
+export const DEVELOPMENT_AGENT = { id: "dev-agent", name: "Emma Clarke", email: "emma@northwind.test", role: "admin" as const };
 
 /** Development only. A customer is an account in your product: a user, or their organization. */
 export const DEVELOPMENT_CUSTOMER = { id: "dev-customer-acme", name: "Acme" };
@@ -35,7 +38,8 @@ export const directory: SupportDirectory = {
     return customers.filter((c) => ids.includes(c.id));
   },
 
-  // Your team: who gets into the inbox, who can be assigned, who gets alert emails.
+  // Your team: who gets into the inbox, who can be assigned, who gets alert emails, and each
+  // one's role: "admin" (everything), "agent" (the day-to-day work) or "viewer" (reads, writes notes).
   async listAgents() {
     return development ? [DEVELOPMENT_AGENT] : [];
   },

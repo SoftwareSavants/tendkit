@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { useSupport } from "./provider";
+import { useSupport, useCan } from "./provider";
 import type { RefineInstruction, Suggestion, SuggestionSource, TicketDetail, Urgency } from "./client";
 
 /*
@@ -55,6 +55,7 @@ export function foreignLanguage(detail: TicketDetail, locale: string) {
 /** Under the ticket's subject: what the customer needs, with the urgency and topic an agent can correct. */
 export function TicketInsightBar({ detail }: { detail: TicketDetail }) {
   const { client, t } = useSupport();
+  const correct = useCan()("copilot");
   const queryClient = useQueryClient();
   const ai = client.ai;
   const insight = detail.insight ?? null;
@@ -92,7 +93,7 @@ export function TicketInsightBar({ detail }: { detail: TicketDetail }) {
         <DropdownMenu open={open === "urgency"} onOpenChange={(next) => setOpen(next ? "urgency" : null)}>
           <DropdownMenuTrigger
             className={cn(chip, (urgency === "urgent" || urgency === "high") && cn("border-transparent ring-1 ring-inset", urgencyStyles[urgency]))}
-            disabled={change.isPending}
+            disabled={change.isPending || !correct}
             title={insight.urgencyReason ?? undefined}
           >
             <span className="opacity-70">{t("ai.urgencyLabel")}</span>
@@ -116,7 +117,7 @@ export function TicketInsightBar({ detail }: { detail: TicketDetail }) {
         </DropdownMenu>
 
         <DropdownMenu open={open === "topic"} onOpenChange={(next) => setOpen(next ? "topic" : null)}>
-          <DropdownMenuTrigger className={chip} disabled={change.isPending}>
+          <DropdownMenuTrigger className={chip} disabled={change.isPending || !correct}>
             <span className="text-muted-foreground">{t("ai.topicLabel")}</span>
             <span className="font-medium">{topicLabel(topic)}</span>
           </DropdownMenuTrigger>

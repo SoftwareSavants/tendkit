@@ -47,6 +47,34 @@ import {
   type FollowUpSettings,
 } from "./follow-ups";
 import type { FollowUpPatch } from "./store";
+import {
+  AUDIT_ACTORS,
+  AUDIT_DEFAULTS,
+  AUDIT_EXPORT_MAX,
+  VIEW_EVERY_MS,
+  auditCsv,
+  auditCursor,
+  changes,
+  checkAuditSettings,
+  compact,
+  readAuditCursor,
+  type AuditActor,
+  type AuditEntry,
+  type AuditInput,
+  type AuditSettings,
+  type RequestContext,
+} from "./audit";
+import {
+  can,
+  forbiddenMessage,
+  isRole,
+  permissionMatrix,
+  permissionsOf,
+  roleOf,
+  type PermissionOverrides,
+  type SupportPermission,
+  type SupportRole,
+} from "./roles";
 import type {
   AccountFact,
   Address,
@@ -123,6 +151,15 @@ export type SupportAiContext = {
   customerName(customerId: string): Promise<string | null>;
   /** An agent from the directory, or null. Never throws. */
   agent(agentId: string): Promise<Agent | null>;
+  /**
+   * The agent behind a write, when their role allows `permission`. Throws a SupportError
+   * "forbidden" otherwise (no id, not on the team, or not allowed), and records the refusal.
+   */
+  authorize(actorId: string | null | undefined, permission: SupportPermission, context?: RequestContext | null): Promise<Agent>;
+  /** Whether an agent's role allows `permission`. False for anyone not on the team. Never throws. */
+  can(agentId: string, permission: SupportPermission): Promise<boolean>;
+  /** Adds an entry to the audit log. Never throws: a failure is logged. */
+  audit(entry: AuditInput): Promise<void>;
   /** `fromName`: the name replies go out under. */
   teamName: string | null;
   /**
@@ -252,6 +289,7 @@ export type ReplyAddresses = {
  * wrong_sender: it came from another address than the agent's (`from`), such as an alias.
  * unverified: it came from the agent's address but failed sender authentication.
  * expired: the alert is over 30 days old.
+ * not_allowed: the agent's role doesn't allow it (a viewer can't reply, or use Copilot).
  */
 export type NotSentReason =
   | "customer_wrote"
@@ -265,7 +303,8 @@ export type NotSentReason =
   | "no_answers"
   | "wrong_sender"
   | "unverified"
-  | "expired";
+  | "expired"
+  | "not_allowed";
 
 /** How a reply that didn't go out was sent: to one of an alert's addresses, or scheduled (`scheduleReply`). */
 export type NotSentVia = AgentTokenPurpose | "scheduled";
@@ -378,6 +417,16 @@ export type SupportOptions<Ai extends AnyAiPlugin | undefined = AnyAiPlugin | un
    * at night (20:00 to 9:00 there) wait until 9:00.
    */
   timeZone?: string;
+  /**
+   * The role of an agent your directory returns without one. Default "admin": an inbox that
+   * upgrades without setting roles works as before. See `roles.ts`.
+   */
+  defaultRole?: SupportRole;
+  /**
+   * Changes who may do what: the roles allowed for each permission you name, such as
+   * `{ delete: ["admin", "agent"] }`. Admins keep every permission. See `DEFAULT_PERMISSIONS`.
+   */
+  permissions?: PermissionOverrides;
   /** Copilot: `supportAi({ model, store, … })` from `ai.ts`. Leave it out and nothing changes. */
   ai?: Ai;
   now?: () => Date;
@@ -502,6 +551,80 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
   const channels = new Map(options.channels.map((c) => [c.id, c]));
   const timeZone = options.timeZone ?? "UTC";
   if (!isTimeZone(timeZone)) throw new Error(`createSupport: "${timeZone}" isn't a time zone. Use one such as "America/New_York".`);
+  const defaultRole = options.defaultRole ?? "admin";
+  if (!isRole(defaultRole)) throw new Error(`createSupport: defaultRole must be "admin", "agent" or "viewer".`);
+  const matrix = permissionMatrix(options.permissions);
+
+  // ------------------------------------------------------------ roles and audit
+
+  const roleFor = (agent: Agent) => roleOf(agent, defaultRole);
+
+  /**
+   * Adds an entry to the audit log, in `tx` when the change it records is in a transaction.
+   * Never throws: an action is never undone because its record couldn't be written.
+   */
+  async function record(entry: AuditInput, tx: SupportStore = store) {
+    try {
+      await tx.insertAudit({
+        at: now(),
+        actor: entry.actor ?? "agent",
+        agentId: entry.agentId ?? null,
+        action: entry.action,
+        targetType: entry.targetType ?? null,
+        targetId: entry.targetId ?? null,
+        ticketId: entry.ticketId ?? null,
+        data: (compact(entry.data ?? {}) as Record<string, unknown>) ?? {},
+        ip: entry.context?.ip?.slice(0, 100) || null,
+        userAgent: entry.context?.userAgent?.slice(0, 300) || null,
+      });
+    } catch (error) {
+      log("error", "audit: an entry couldn't be recorded (is 0014_audit applied?)", { action: entry.action, error: String(error) });
+    }
+  }
+
+  /**
+   * The agent behind a write, when their role allows `permission`. Anything else is refused with
+   * "forbidden" and recorded: no id, someone not on the team, or a role without the permission.
+   */
+  async function authorize(agentId: string | null | undefined, permission: SupportPermission, context?: RequestContext | null, actor: AuditActor = "agent"): Promise<Agent> {
+    if (!agentId) throw new SupportError("forbidden", "This needs to know which agent is asking.");
+    const agent = (await directory.listAgents()).find((a) => a.id === agentId);
+    if (!agent) {
+      await record({ actor, agentId, action: "access.denied", targetType: "agent", targetId: agentId, data: { permission, reason: "not_on_team" }, context });
+      throw new SupportError("forbidden", "Only your support team can do this.");
+    }
+    const role = roleFor(agent);
+    if (!can(role, permission, matrix)) {
+      await record({ actor, agentId, action: "access.denied", targetType: "agent", targetId: agentId, data: { permission, role }, context });
+      throw new SupportError("forbidden", forbiddenMessage(role, permission));
+    }
+    return agent;
+  }
+
+  /** Who the audit log says acted, from where, and anything it adds to the entry. */
+  type Via = { actor: AuditActor; context?: RequestContext | null; data?: Record<string, unknown> };
+  /** An agent, by email to one of an alert's addresses. */
+  const BY_EMAIL: Via = { actor: "email" };
+
+  /** Whether an agent may do something, without refusing or recording. */
+  async function allowed(agentId: string, permission: SupportPermission) {
+    try {
+      const agent = (await directory.listAgents()).find((a) => a.id === agentId);
+      return Boolean(agent && can(roleFor(agent), permission, matrix));
+    } catch (error) {
+      log("warn", "directory.listAgents failed", { error: String(error) });
+      return false;
+    }
+  }
+
+  /** The audit settings: as saved, else the defaults. A store without 0014 applied has the defaults. */
+  async function auditSettings(): Promise<AuditSettings> {
+    try {
+      return (await store.getAuditSettings()) ?? AUDIT_DEFAULTS;
+    } catch {
+      return AUDIT_DEFAULTS;
+    }
+  }
 
   const channel = (id: string) => channels.get(id) ?? null;
   const ownAddresses = new Set(
@@ -559,6 +682,9 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
         return null;
       }
     },
+    authorize: (actorId, permission, context) => authorize(actorId, permission, context),
+    can: allowed,
+    audit: (entry) => record(entry),
     teamName: options.fromName ?? null,
     sendUnattended: (input) =>
       sendUnattended(input).catch((error) => {
@@ -1182,13 +1308,15 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     agents: Promise<Agent[]>
   ): Promise<ReplyAddresses | null> {
     const ch = replyChannel(ticket);
-    if (!ch?.replyAddress || !(await agents).some((a) => a.id === agentId && a.email)) return null;
+    const agent = (await agents).find((a) => a.id === agentId && a.email);
+    // A role that can't reply (a viewer) gets the alert to read, with nothing to answer from.
+    if (!ch?.replyAddress || !agent || !can(roleFor(agent), "reply", matrix)) return null;
     const current = suggestion?.ticketId === ticket.id && suggestion.status === "pending" ? suggestion : null;
     // A reply Autopilot is sending, or has sent, can't go out a second time.
     const draft = current?.kind === "draft" && current.text?.trim() && current.autopilot !== "sending" && current.autopilot !== "sent" ? current : null;
     const purposes: AgentTokenPurpose[] = ["reply"];
     if (draft) purposes.push("draft");
-    if (current?.questions.length) purposes.push("answer");
+    if (current?.questions.length && can(roleFor(agent), "copilot", matrix)) purposes.push("answer");
     const at = now();
     const rows = purposes.map((purpose) => ({
       token: agentToken(),
@@ -1273,7 +1401,17 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     // itself. The links' emails end with a "-- " line: only what's above it is.
     const above = row.purpose === "reply" ? null : aboveSignatureLine(full);
     const written = withoutSignature(above ?? visibleReply(full, { strict: true }), signatureFromHtml(msg.html)).trim();
-    if (row.purpose === "answer") return answerFromEmail(ticket, row, written, from);
+    // Their role is checked now, not when the alert went: it may have changed since.
+    const role = roleFor(agent);
+    if (row.purpose === "answer") {
+      if (!can(role, "copilot", matrix)) return held("not_allowed", written ? { text: written } : null);
+      return answerFromEmail(ticket, row, written, from);
+    }
+    // A role that can't reply (a viewer): nothing goes to the customer, now or later. What they wrote is kept as their note.
+    if (!can(role, "reply", matrix)) {
+      if (!written || isSendCommand(written)) return held("not_allowed", null);
+      return held("not_allowed", { text: written, attachmentIds: await keepAgentFiles(ticket.id, row.agentId, msg).catch(() => []) });
+    }
 
     const lines = written.split("\n").map((line) => line.trim()).filter(Boolean);
     // "send tomorrow at 9" on the first line: the rest goes out then, or the suggested reply when there's no rest.
@@ -1316,7 +1454,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     let attachmentIds: string[] = [];
     try {
       if (own !== null) attachmentIds = await keepAgentFiles(ticket.id, row.agentId, msg);
-      const sent = await reply({ ticketId: ticket.id, agentId: row.agentId, text, attachmentIds, suggestionId });
+      const sent = await sendReply({ ticketId: ticket.id, agentId: row.agentId, text, attachmentIds, suggestionId }, BY_EMAIL);
       if (sent.message.deliveryStatus === "failed") return held("failed", null, sent.message.deliveryError);
       return { result: "replied" as const, ticketId: ticket.id };
     } catch (error) {
@@ -1355,7 +1493,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     let attachmentIds: string[] = [];
     try {
       if (own !== null) attachmentIds = await keepAgentFiles(ticket.id, row.agentId, msg);
-      const scheduled = await scheduleReply({ ticketId: ticket.id, agentId: row.agentId, text, attachmentIds, suggestionId, sendAt: when.sendAt, replace: true });
+      const scheduled = await schedule({ ticketId: ticket.id, agentId: row.agentId, text, attachmentIds, suggestionId, sendAt: when.sendAt, replace: true }, BY_EMAIL);
       await safeNotify({ type: "reply.scheduled", ticket, agentId: row.agentId, scheduledReply: scheduled, timeZone: when.timeZone });
       return { result: "scheduled" as const, ticketId: ticket.id, sendAt: scheduled.sendAt };
     } catch (error) {
@@ -1420,7 +1558,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
         log("warn", "a file on an agent's email couldn't be read", { ticketId, error: String(error) });
         throw new SupportError("invalid", `${file.filename} couldn't be read.`);
       }
-      ids.push((await uploadAttachment({ ticketId, filename: file.filename, contentType: file.contentType, bytes, uploadedBy: agentId })).id);
+      ids.push((await upload({ ticketId, filename: file.filename, contentType: file.contentType, bytes, uploadedBy: agentId }, BY_EMAIL)).id);
     }
     return ids;
   }
@@ -1439,13 +1577,14 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     let noted = false;
     if (note?.text.trim()) {
       try {
-        await addNote({ ticketId: ticket.id, agentId: row.agentId, text: note.text, attachmentIds: note.attachmentIds });
+        await writeNote({ ticketId: ticket.id, agentId: row.agentId, text: note.text, attachmentIds: note.attachmentIds }, BY_EMAIL);
         noted = true;
       } catch (failure) {
         log("error", "an email reply that wasn't sent couldn't be kept as a note", { ticketId: ticket.id, error: String(failure) });
       }
     }
     log("info", "an email reply wasn't sent", { ticketId: ticket.id, reason });
+    await record({ actor: "email", agentId: row.agentId, action: "reply.held", targetType: "ticket", targetId: ticket.id, ticketId: ticket.id, data: { reason, via: row.purpose, noted, ...(from ? { from } : {}) } });
     await safeNotify({ type: "reply.not_sent", ticket, agentId: row.agentId, reason, noted, via: row.purpose, error, from, ...(command ? { command } : {}) });
     return { result: "not_sent" as const, reason, ticketId: ticket.id };
   }
@@ -1692,7 +1831,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     return null;
   }
 
-  async function reply(input: {
+  type ReplyInput = {
     ticketId: string;
     agentId: string;
     text: string;
@@ -1702,7 +1841,18 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     cc?: Address[];
     /** The Copilot suggestion this reply started from, to record whether it was used as is. */
     suggestionId?: string | null;
-  }) {
+    /** Where the request came from, for the audit log. */
+    context?: RequestContext | null;
+  };
+
+  /** An agent replies. Their role must allow "reply". */
+  function reply(input: ReplyInput) {
+    return sendReply(input, { actor: "agent", context: input.context });
+  }
+
+  /** `via`: who the audit log says acted: the agent in the inbox, by email, or the scheduler for them. */
+  async function sendReply(input: ReplyInput, via: Via) {
+    await authorize(input.agentId, "reply", via.context, via.actor);
     const text = input.text.trim();
     if (!text) throw new SupportError("invalid", "Write a message first.");
     const ticket = await getTicketOrThrow(input.ticketId);
@@ -1748,35 +1898,52 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       replyTo: recipients.replyTo,
     });
 
+    const replied = {
+      actor: via.actor,
+      agentId: input.agentId,
+      action: "ticket.replied" as const,
+      targetType: "message" as const,
+      targetId: message.id,
+      ticketId: ticket.id,
+      context: via.context,
+    };
+    const facts = { channelId: ch.id, attachments: attachments.length, cc: cc.length, suggestionId: input.suggestionId ?? null, ...via.data };
     // Nothing reached the customer: leave the ticket as it was, with the failed message to retry.
-    if (message.deliveryStatus === "failed") return { message, ticket };
+    if (message.deliveryStatus === "failed") {
+      await record({ ...replied, data: { ...facts, deliveryStatus: "failed" } });
+      return { message, ticket };
+    }
 
     const at = message.createdAt;
     const status: ReplyStatus = input.status ?? "waiting";
     const assigneeId = ticket.assigneeId ?? input.agentId;
-    const updated = await store.updateTicket(ticket.id, {
-      status: ticket.status === "spam" ? "spam" : status,
-      waitingSince: status === "open" ? ticket.waitingSince : null,
-      lastOutboundAt: at,
-      lastMessageAt: at,
-      solvedAt: status === "solved" ? at : null,
-      preview: snippet(text),
-      previewKind: "outbound",
-      previewAuthorId: input.agentId,
-      assigneeId,
-    });
-    if (!ticket.assigneeId) {
-      await store.insertEvent({ ticketId: ticket.id, type: "assigned", actorId: input.agentId, data: { from: null, to: assigneeId } });
-    }
-    if (updated.status !== ticket.status) {
-      await store.insertEvent({
-        ticketId: ticket.id,
-        type: "status_changed",
-        actorId: input.agentId,
-        data: { from: ticket.status, to: updated.status },
+    const updated = await store.transaction(async (tx) => {
+      const changed = await tx.updateTicket(ticket.id, {
+        status: ticket.status === "spam" ? "spam" : status,
+        waitingSince: status === "open" ? ticket.waitingSince : null,
+        lastOutboundAt: at,
+        lastMessageAt: at,
+        solvedAt: status === "solved" ? at : null,
+        preview: snippet(text),
+        previewKind: "outbound",
+        previewAuthorId: input.agentId,
+        assigneeId,
       });
-    }
-    await store.markRead(ticket.id, input.agentId, at);
+      if (!ticket.assigneeId) {
+        await tx.insertEvent({ ticketId: ticket.id, type: "assigned", actorId: input.agentId, data: { from: null, to: assigneeId } });
+      }
+      if (changed.status !== ticket.status) {
+        await tx.insertEvent({
+          ticketId: ticket.id,
+          type: "status_changed",
+          actorId: input.agentId,
+          data: { from: ticket.status, to: changed.status },
+        });
+      }
+      await tx.markRead(ticket.id, input.agentId, at);
+      await record({ ...replied, data: { ...facts, deliveryStatus: message.deliveryStatus, status: { from: ticket.status, to: changed.status } } }, tx);
+      return changed;
+    });
     if (ai) {
       try {
         await ai.replySent({ ticketId: ticket.id, suggestionId: input.suggestionId ?? null, message, text });
@@ -1840,7 +2007,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
    * note, and they're told (`reply.not_sent`, via "scheduled"). Each agent has at most one per
    * ticket: `replace` swaps theirs for this one, else scheduling a second is refused.
    */
-  async function scheduleReply(input: {
+  type ScheduleInput = {
     ticketId: string;
     agentId: string;
     text: string;
@@ -1850,8 +2017,16 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     suggestionId?: string | null;
     sendAt: Date;
     replace?: boolean;
-  }): Promise<ScheduledReply> {
+    context?: RequestContext | null;
+  };
+
+  function scheduleReply(input: ScheduleInput): Promise<ScheduledReply> {
+    return schedule(input, { actor: "agent", context: input.context });
+  }
+
+  async function schedule(input: ScheduleInput, via: Via): Promise<ScheduledReply> {
     if (!input.agentId) throw new SupportError("forbidden", "Scheduling a reply needs to know who is writing.");
+    await authorize(input.agentId, "reply", via.context, via.actor);
     const ticket = await getTicketOrThrow(input.ticketId);
     const attachmentIds = [...new Set(input.attachmentIds ?? [])];
     const checked = await checkScheduled(ticket, { text: input.text, attachmentIds, cc: input.cc ?? null, sendAt: input.sendAt });
@@ -1875,14 +2050,27 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       sendAt: input.sendAt,
       createdAt: now(),
     };
+    const kept = async (saved: ScheduledReply, replaced: string | null) => {
+      await record({
+        actor: via.actor,
+        agentId: input.agentId,
+        action: "reply.scheduled",
+        targetType: "scheduled_reply",
+        targetId: saved.id,
+        ticketId: ticket.id,
+        data: { sendAt: saved.sendAt, attachments: attachmentIds.length, ...(replaced ? { replaced } : {}) },
+        context: via.context,
+      });
+      return saved;
+    };
     const inserted = await store.insertScheduledReply(row);
-    if (inserted) return inserted;
+    if (inserted) return kept(inserted, null);
     const mine = (await store.listScheduledReplies([ticket.id])).find((r) => r.authorId === input.agentId);
     if (!input.replace || !mine) throw new SupportError("invalid", "You already have a reply scheduled on this ticket. Edit it instead.");
     if (!(await store.deleteScheduledReply(mine.id, "scheduled"))) throw new SupportError("invalid", "Your reply scheduled on this ticket is being sent.");
     const again = await store.insertScheduledReply(row);
     if (!again) throw new SupportError("invalid", "You already have a reply scheduled on this ticket. Edit it instead.");
-    return again;
+    return kept(again, mine.id);
   }
 
   async function getScheduledOrThrow(id: string) {
@@ -1905,7 +2093,9 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     status?: ReplyStatus | null;
     cc?: Address[] | null;
     sendAt?: Date;
+    context?: RequestContext | null;
   }): Promise<ScheduledReply> {
+    await authorize(input.agentId, "reply", input.context);
     const row = await getScheduledOrThrow(input.id);
     if (row.state !== "scheduled") throw beingSent();
     const ticket = await getTicketOrThrow(row.ticketId);
@@ -1922,42 +2112,86 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       now()
     );
     if (!updated) throw beingSent();
+    await record({
+      agentId: input.agentId,
+      action: "reply.schedule_edited",
+      targetType: "scheduled_reply",
+      targetId: row.id,
+      ticketId: row.ticketId,
+      data: {
+        authorId: row.authorId,
+        ...changes(
+          { text: row.text, sendAt: row.sendAt.toISOString(), status: row.status, cc: row.cc, attachments: row.attachmentIds.length },
+          { text: updated.text, sendAt: updated.sendAt.toISOString(), status: updated.status, cc: updated.cc, attachments: updated.attachmentIds.length },
+          ["text"]
+        ),
+      },
+      context: input.context,
+    });
     return updated;
   }
 
   /** Sends a scheduled reply now, as its author's, whoever asks. Nothing holds it back: the agent is looking at the ticket. */
-  async function sendScheduledReply(input: { id: string; agentId: string }) {
+  async function sendScheduledReply(input: { id: string; agentId: string; context?: RequestContext | null }) {
+    await authorize(input.agentId, "reply", input.context);
     const row = await getScheduledOrThrow(input.id);
+    // It goes out as its author's: only while their role still lets them reply.
+    if (row.authorId !== input.agentId && !(await allowed(row.authorId, "reply"))) {
+      throw new SupportError("forbidden", "Its author can no longer reply to customers. Copy it into a reply of your own.");
+    }
     const claimed = await store.claimScheduledReply(row.id, now());
     if (!claimed) throw beingSent();
     let sent: Awaited<ReturnType<typeof reply>>;
     try {
-      sent = await replyScheduled(claimed);
+      sent = await replyScheduled(claimed, { actor: "agent", context: input.context, data: { scheduledReplyId: row.id, sentBy: input.agentId } });
     } catch (error) {
       // Refused before anything went out: it stays scheduled. Anything else is checked by `runScheduled`.
       if (error instanceof SupportError) await store.releaseScheduledReply(claimed.id);
       throw error;
     }
     await store.deleteScheduledReply(claimed.id);
+    await record({
+      agentId: input.agentId,
+      action: "reply.sent_now",
+      targetType: "scheduled_reply",
+      targetId: row.id,
+      ticketId: row.ticketId,
+      data: { authorId: row.authorId, messageId: sent.message.id, sendAt: row.sendAt },
+      context: input.context,
+    });
     return sent;
   }
 
   /** Cancels a scheduled reply. Its text is gone: copy it first if it's needed. */
-  async function cancelScheduledReply(input: { id: string; agentId: string }) {
+  async function cancelScheduledReply(input: { id: string; agentId: string; context?: RequestContext | null }) {
+    await authorize(input.agentId, "reply", input.context);
     const row = await getScheduledOrThrow(input.id);
     if (!(await store.deleteScheduledReply(row.id, "scheduled"))) throw beingSent();
+    await record({
+      agentId: input.agentId,
+      action: "reply.schedule_cancelled",
+      targetType: "scheduled_reply",
+      targetId: row.id,
+      ticketId: row.ticketId,
+      data: { authorId: row.authorId, sendAt: row.sendAt },
+      context: input.context,
+    });
   }
 
-  const replyScheduled = (row: ScheduledReply) =>
-    reply({
-      ticketId: row.ticketId,
-      agentId: row.authorId,
-      text: row.text,
-      attachmentIds: row.attachmentIds,
-      status: row.status ?? undefined,
-      cc: row.cc ?? undefined,
-      suggestionId: row.suggestionId,
-    });
+  /** Sends a scheduled reply through `reply`, as its author's. `via`: who the audit log says sent it. */
+  const replyScheduled = (row: ScheduledReply, via: Via) =>
+    sendReply(
+      {
+        ticketId: row.ticketId,
+        agentId: row.authorId,
+        text: row.text,
+        attachmentIds: row.attachmentIds,
+        status: row.status ?? undefined,
+        cc: row.cc ?? undefined,
+        suggestionId: row.suggestionId,
+      },
+      { ...via, data: { via: "scheduled", ...via.data } }
+    );
 
   /**
    * Sends the scheduled replies that are due, each once: a run claims a reply before sending it,
@@ -2010,10 +2244,12 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     if (reason) return holdScheduled(ticket, row, reason, ticket.status === "spam" ? "This ticket is marked as spam." : null);
     let sent: Awaited<ReturnType<typeof reply>>;
     try {
-      sent = await replyScheduled(row);
+      sent = await replyScheduled(row, { actor: "system", data: { scheduledReplyId: row.id } });
     } catch (error) {
       // Not a refusal: it may have gone out. It stays claimed, for the check above.
       if (!(error instanceof SupportError)) throw error;
+      // Its author's role no longer lets them reply (or they left the team): it never goes out as theirs.
+      if (error.code === "forbidden") return holdScheduled(ticket, row, "not_allowed", null);
       return holdScheduled(ticket, row, "not_sent", error.message);
     }
     await store.deleteScheduledReply(row.id);
@@ -2028,7 +2264,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     let noted = false;
     for (const attachmentIds of [row.attachmentIds, []]) {
       try {
-        await addNote({ ticketId: ticket.id, agentId: row.authorId, text: row.text, attachmentIds });
+        await writeNote({ ticketId: ticket.id, agentId: row.authorId, text: row.text, attachmentIds }, { actor: "system" });
         noted = true;
         break;
       } catch (failure) {
@@ -2037,6 +2273,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     }
     await store.deleteScheduledReply(row.id);
     log("info", "a scheduled reply wasn't sent", { ticketId: ticket.id, reason });
+    await record({ actor: "system", agentId: row.authorId, action: "reply.held", targetType: "scheduled_reply", targetId: row.id, ticketId: ticket.id, data: { reason, via: "scheduled", noted } });
     await safeNotify({ type: "reply.not_sent", ticket, agentId: row.authorId, reason, noted, via: "scheduled", error, from: null });
     return "held" as const;
   }
@@ -2053,8 +2290,9 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
    * has no text, when there are more than three, or when days are outside 1 to 30. Every ticket's
    * next follow-up is worked out again from the new settings.
    */
-  async function updateFollowUpSettings(input: Partial<FollowUpSettings> & { agentId: string }): Promise<FollowUpSettings> {
+  async function updateFollowUpSettings(input: Partial<FollowUpSettings> & { agentId: string; context?: RequestContext | null }): Promise<FollowUpSettings> {
     if (!input.agentId) throw new SupportError("forbidden", "Changing follow-ups needs to know who is asking.");
+    await authorize(input.agentId, "settings", input.context);
     const current = await getFollowUpSettings();
     const checked = checkFollowUpSettings({
       enabled: input.enabled ?? current.enabled,
@@ -2063,8 +2301,14 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       solveAfterDays: input.solveAfterDays !== undefined ? input.solveAfterDays : current.solveAfterDays,
     });
     if ("error" in checked) throw new SupportError("invalid", checked.error);
-    await store.saveFollowUpSettings(checked.settings, input.agentId, now());
-    await store.clearFollowUpTimes();
+    await store.transaction(async (tx) => {
+      await tx.saveFollowUpSettings(checked.settings, input.agentId, now());
+      await tx.clearFollowUpTimes();
+      await record(
+        { agentId: input.agentId, action: "settings.follow_ups", targetType: "setting", targetId: "follow_ups", data: changes(current, checked.settings), context: input.context },
+        tx
+      );
+    });
     return checked.settings;
   }
 
@@ -2108,8 +2352,9 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
    * written next, until someone turns them on), `at` chooses when the next one goes (within 30
    * days; null goes back to the team's schedule). A new reply from the team forgets `at`.
    */
-  async function setFollowUp(input: { ticketId: string; agentId: string; off?: boolean; at?: Date | null }): Promise<FollowUpView | null> {
+  async function setFollowUp(input: { ticketId: string; agentId: string; off?: boolean; at?: Date | null; context?: RequestContext | null }): Promise<FollowUpView | null> {
     if (!input.agentId) throw new SupportError("forbidden", "Changing follow-ups needs to know who is asking.");
+    await authorize(input.agentId, "follow_up", input.context);
     const ticket = await getTicketOrThrow(input.ticketId);
     const settings = await getFollowUpSettings();
     const at = now();
@@ -2139,6 +2384,15 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     if (input.at !== undefined && (input.at?.getTime() ?? null) !== (row.dueAt?.getTime() ?? null)) {
       await store.insertEvent({ ticketId: ticket.id, type: "follow_ups_changed", actorId: input.agentId, data: { at: input.at?.toISOString() ?? null }, createdAt: at });
     }
+    await record({
+      agentId: input.agentId,
+      action: "ticket.follow_ups_changed",
+      targetType: "ticket",
+      targetId: ticket.id,
+      ticketId: ticket.id,
+      data: changes({ off: row.off, at: row.dueAt?.toISOString() ?? null }, { off: updated.off, at: updated.dueAt?.toISOString() ?? null }),
+      context: input.context,
+    });
     const scheduled = (await scheduledByTicket([ticket.id])).get(ticket.id) ?? [];
     return followUpView(ticket, updated, settings, scheduled);
   }
@@ -2244,6 +2498,14 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     }
     await store.finishFollowUp(ticket.id, { step: claimed.step + 1, lastSentAt: message.createdAt, dueAt: null, nextAt: null }, at);
     await store.insertEvent({ ticketId: current.id, type: "follow_up_sent", actorId: null, data: { messageId: message.id, step: plan.step, of: plan.of }, createdAt: message.createdAt });
+    await record({
+      actor: "follow-ups",
+      action: "follow_up.sent",
+      targetType: "message",
+      targetId: message.id,
+      ticketId: current.id,
+      data: { step: plan.step, of: plan.of, deliveryStatus: message.deliveryStatus },
+    });
     // A follow-up the channel didn't take stays on the ticket, marked failed, to retry. The ticket isn't solved then.
     if (!plan.solve || message.deliveryStatus === "failed") return "sent" as const;
     await solvedByFollowUps((await store.getTicket(current.id)) ?? current, plan.of);
@@ -2252,8 +2514,12 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
 
   async function solvedByFollowUps(ticket: Ticket, followUps: number) {
     const at = now();
-    const updated = await store.updateTicket(ticket.id, { status: "solved", solvedAt: at, waitingSince: null });
-    await store.insertEvent({ ticketId: ticket.id, type: "status_changed", actorId: null, data: { from: ticket.status, to: "solved", by: "follow_ups" }, createdAt: at });
+    const updated = await store.transaction(async (tx) => {
+      const solved = await tx.updateTicket(ticket.id, { status: "solved", solvedAt: at, waitingSince: null });
+      await tx.insertEvent({ ticketId: ticket.id, type: "status_changed", actorId: null, data: { from: ticket.status, to: "solved", by: "follow_ups" }, createdAt: at });
+      await record({ actor: "follow-ups", action: "ticket.status_changed", targetType: "ticket", targetId: ticket.id, ticketId: ticket.id, data: { status: { from: ticket.status, to: "solved" }, followUps } }, tx);
+      return solved;
+    });
     await safeNotify({ type: "ticket.solved_by_follow_ups", ticket: updated, followUps });
   }
 
@@ -2420,9 +2686,21 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
   }
 
   /** An agent writes to a customer first. The ticket opens as Waiting, assigned to them. */
-  async function startTicket(input: StartTicketInput & { agentId: string }) {
+  async function startTicket(input: StartTicketInput & { agentId: string; context?: RequestContext | null }) {
     if (!input.agentId) throw new SupportError("forbidden", "Starting a conversation needs to know who is writing.");
-    return openConversation(input);
+    await authorize(input.agentId, "start", input.context);
+    const { context, ...start } = input;
+    const started = await openConversation(start);
+    await record({
+      agentId: input.agentId,
+      action: "ticket.started",
+      targetType: "ticket",
+      targetId: started.ticket.id,
+      ticketId: started.ticket.id,
+      data: { messageId: started.message.id, channelId: started.ticket.channelId, deliveryStatus: started.message.deliveryStatus, attachments: started.message.attachments.length },
+      context,
+    });
+    return started;
   }
 
   /** Your channels, with whether your team can write first on each and why not when it can't. */
@@ -2470,7 +2748,8 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     return files;
   }
 
-  async function retry(input: { messageId: string; agentId: string }) {
+  async function retry(input: { messageId: string; agentId: string; context?: RequestContext | null }) {
+    await authorize(input.agentId, "reply", input.context);
     const message = await store.getMessage(input.messageId);
     if (!message || message.kind !== "outbound" || message.deliveryStatus !== "failed" || !message.channelId) {
       throw new SupportError("invalid", "Only failed messages can be retried.");
@@ -2481,6 +2760,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     await store.updateMessage(message.id, { deliveryStatus: "queued", deliveryError: null });
     const messages = await store.listMessages(ticket.id, { includeNotes: false });
     const replyTo = messages.find((m) => m.rfcMessageId && m.rfcMessageId === message.inReplyTo) ?? null;
+    await record({ agentId: input.agentId, action: "message.retried", targetType: "message", targetId: message.id, ticketId: ticket.id, context: input.context });
     return sendOutbound(ch, ticket, {
       text: message.fullText ?? message.text,
       to: message.to,
@@ -2494,12 +2774,24 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     });
   }
 
-  async function addNote(input: { ticketId: string; agentId: string; text: string; attachmentIds?: string[] }) {
+  type NoteInput = { ticketId: string; agentId: string; text: string; attachmentIds?: string[]; context?: RequestContext | null };
+
+  /** An agent writes an internal note. Their role must allow "note": every role does by default. */
+  function addNote(input: NoteInput) {
+    return writeNote(input, { actor: "agent", context: input.context });
+  }
+
+  async function writeNote(input: NoteInput, via: Via) {
+    await authorize(input.agentId, "note", via.context, via.actor);
     const text = input.text.trim();
     if (!text) throw new SupportError("invalid", "Write a note first.");
     const ticket = await getTicketOrThrow(input.ticketId);
     const attachments = await loadUploads(ticket.id, input.attachmentIds ?? [], null);
-    const message = (await store.insertMessage({
+    return store.transaction((tx) => insertNote(tx, ticket, input, text, attachments, via));
+  }
+
+  async function insertNote(tx: SupportStore, ticket: Ticket, input: NoteInput, text: string, attachments: Attachment[], via: Via) {
+    const message = (await tx.insertMessage({
       ticketId: ticket.id,
       kind: "note",
       channelId: null,
@@ -2521,20 +2813,41 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       source: "agent",
       createdAt: now(),
     }))!;
-    await store.linkAttachments(attachments.map((a) => a.id), message.id);
-    await store.markRead(ticket.id, input.agentId, message.createdAt);
+    await tx.linkAttachments(attachments.map((a) => a.id), message.id);
+    await tx.markRead(ticket.id, input.agentId, message.createdAt);
+    await record(
+      {
+        actor: via.actor,
+        agentId: input.agentId,
+        action: "ticket.noted",
+        targetType: "message",
+        targetId: message.id,
+        ticketId: ticket.id,
+        data: { attachments: attachments.length, ...via.data },
+        context: via.context,
+      },
+      tx
+    );
     return { ...message, attachments };
   }
 
-  async function assign(input: { ticketId: string; assigneeId: string | null; actorId: string }) {
+  async function assign(input: { ticketId: string; assigneeId: string | null; actorId: string; context?: RequestContext | null }) {
+    await authorize(input.actorId, "assign", input.context);
     const ticket = await getTicketOrThrow(input.ticketId);
     if (ticket.assigneeId === input.assigneeId) return ticket;
-    const updated = await store.updateTicket(ticket.id, { assigneeId: input.assigneeId });
-    await store.insertEvent({
-      ticketId: ticket.id,
-      type: "assigned",
-      actorId: input.actorId,
-      data: { from: ticket.assigneeId, to: input.assigneeId },
+    const updated = await store.transaction(async (tx) => {
+      const changed = await tx.updateTicket(ticket.id, { assigneeId: input.assigneeId });
+      await tx.insertEvent({
+        ticketId: ticket.id,
+        type: "assigned",
+        actorId: input.actorId,
+        data: { from: ticket.assigneeId, to: input.assigneeId },
+      });
+      await record(
+        { agentId: input.actorId, action: "ticket.assigned", targetType: "ticket", targetId: ticket.id, ticketId: ticket.id, data: { assigneeId: { from: ticket.assigneeId, to: input.assigneeId } }, context: input.context },
+        tx
+      );
+      return changed;
     });
     if (input.assigneeId && input.assigneeId !== input.actorId) {
       await safeNotify({ type: "ticket.assigned", ticket: updated, assigneeId: input.assigneeId, actorId: input.actorId });
@@ -2542,20 +2855,30 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     return updated;
   }
 
-  async function setStatus(input: { ticketId: string; status: TicketStatus; actorId: string }) {
+  async function setStatus(input: { ticketId: string; status: TicketStatus; actorId: string; context?: RequestContext | null }) {
+    if (!input.actorId) throw new SupportError("forbidden", "This needs to know which agent is asking.");
     const ticket = await getTicketOrThrow(input.ticketId);
+    // Spam blocks the sender: marking it, and undoing it, is its own permission.
+    await authorize(input.actorId, input.status === "spam" || ticket.status === "spam" ? "spam" : "status", input.context);
     if (ticket.status === input.status) return ticket;
     const at = now();
-    const updated = await store.updateTicket(ticket.id, {
-      status: input.status,
-      solvedAt: input.status === "solved" ? at : null,
-      waitingSince: input.status === "open" ? ticket.waitingSince : null,
-    });
-    await store.insertEvent({
-      ticketId: ticket.id,
-      type: "status_changed",
-      actorId: input.actorId,
-      data: { from: ticket.status, to: input.status },
+    const updated = await store.transaction(async (tx) => {
+      const changed = await tx.updateTicket(ticket.id, {
+        status: input.status,
+        solvedAt: input.status === "solved" ? at : null,
+        waitingSince: input.status === "open" ? ticket.waitingSince : null,
+      });
+      await tx.insertEvent({
+        ticketId: ticket.id,
+        type: "status_changed",
+        actorId: input.actorId,
+        data: { from: ticket.status, to: input.status },
+      });
+      await record(
+        { agentId: input.actorId, action: "ticket.status_changed", targetType: "ticket", targetId: ticket.id, ticketId: ticket.id, data: { status: { from: ticket.status, to: input.status } }, context: input.context },
+        tx
+      );
+      return changed;
     });
     // Spam blocks the sender, so their next messages don't come back; undoing it unblocks them.
     // Account holders are never blocked: their address may have been spoofed.
@@ -2568,26 +2891,34 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     return updated;
   }
 
-  async function linkCustomer(input: { ticketId: string; customerId: string | null; actorId: string }) {
+  async function linkCustomer(input: { ticketId: string; customerId: string | null; actorId: string; context?: RequestContext | null }) {
+    await authorize(input.actorId, "link", input.context);
     const ticket = await getTicketOrThrow(input.ticketId);
-    const updated = await store.updateTicket(ticket.id, { customerId: input.customerId });
-    // Link the person too, so their next emails land on this customer by themselves.
-    await store.updateContact(ticket.contactId, { customerId: input.customerId });
-    if (input.customerId) await store.linkContactTickets(ticket.contactId, input.customerId);
-    await store.insertEvent({
-      ticketId: ticket.id,
-      type: "customer_linked",
-      actorId: input.actorId,
-      data: { from: ticket.customerId, to: input.customerId },
+    return store.transaction(async (tx) => {
+      const updated = await tx.updateTicket(ticket.id, { customerId: input.customerId });
+      // Link the person too, so their next emails land on this customer by themselves.
+      await tx.updateContact(ticket.contactId, { customerId: input.customerId });
+      if (input.customerId) await tx.linkContactTickets(ticket.contactId, input.customerId);
+      await tx.insertEvent({
+        ticketId: ticket.id,
+        type: "customer_linked",
+        actorId: input.actorId,
+        data: { from: ticket.customerId, to: input.customerId },
+      });
+      await record(
+        { agentId: input.actorId, action: "ticket.customer_linked", targetType: "ticket", targetId: ticket.id, ticketId: ticket.id, data: { customerId: { from: ticket.customerId, to: input.customerId } }, context: input.context },
+        tx
+      );
+      return updated;
     });
-    return updated;
   }
 
   /**
    * Makes someone else the ticket's contact, such as the customer when a teammate's email opened
    * it. Replies go to them from now on. They're matched to an account as usual.
    */
-  async function changeContact(input: { ticketId: string; address: string; name?: string | null; actorId: string }) {
+  async function changeContact(input: { ticketId: string; address: string; name?: string | null; actorId: string; context?: RequestContext | null }) {
+    await authorize(input.actorId, "link", input.context);
     const ticket = await getTicketOrThrow(input.ticketId);
     const kind = channel(ticket.channelId)?.identityKind ?? "email";
     const value = input.address.trim();
@@ -2612,17 +2943,34 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
         data: { from: ticket.customerId, to: customerId },
       });
     }
+    await record({
+      agentId: input.actorId,
+      action: "ticket.contact_changed",
+      targetType: "ticket",
+      targetId: ticket.id,
+      ticketId: ticket.id,
+      data: { contactId: { from: ticket.contactId, to: contact.id }, ...(customerId !== ticket.customerId ? { customerId: { from: ticket.customerId, to: customerId } } : {}) },
+      context: input.context,
+    });
     return updated;
   }
 
-  /** `ticketId` null: a file for a conversation that `startTicket` is about to open. */
-  async function uploadAttachment(input: {
+  type UploadInput = {
     ticketId: string | null;
     filename: string;
     contentType: string;
     bytes: Uint8Array;
     uploadedBy: string;
-  }) {
+    context?: RequestContext | null;
+  };
+
+  /** `ticketId` null: a file for a conversation that `startTicket` is about to open, which needs "start". */
+  function uploadAttachment(input: UploadInput) {
+    return upload(input, { actor: "agent", context: input.context });
+  }
+
+  async function upload(input: UploadInput, via: Via) {
+    await authorize(input.uploadedBy, input.ticketId ? "upload" : "start", via.context, via.actor);
     if (input.ticketId) await getTicketOrThrow(input.ticketId);
     if (input.bytes.byteLength > maxAttachmentBytes) throw new SupportError("too_large", "This file is too large.");
     const key = `${input.ticketId ?? "new"}/${crypto.randomUUID()}/${safeFilename(input.filename)}`;
@@ -2637,6 +2985,16 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       storageKey: key,
       contentId: null,
       inline: false,
+    });
+    await record({
+      actor: via.actor,
+      agentId: input.uploadedBy,
+      action: "file.uploaded",
+      targetType: "file",
+      targetId: row.id,
+      ticketId: input.ticketId,
+      data: { filename: row.filename, contentType: row.contentType, size: row.size },
+      context: via.context,
     });
     return row;
   }
@@ -2695,8 +3053,13 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     return byTicket;
   }
 
-  async function getTicket(id: string, viewerId: string): Promise<TicketDetail> {
+  /**
+   * A ticket as the inbox shows it, read by `viewerId`. With views on in the audit settings, who
+   * opened it is recorded, at most once per agent and ticket every 30 minutes.
+   */
+  async function getTicket(id: string, viewerId: string, context?: RequestContext | null): Promise<TicketDetail> {
     const ticket = await getTicketOrThrow(id);
+    if (viewerId) await recordView(ticket.id, viewerId, context ?? null);
     // In sequence: serverless Postgres clients often allow only a few concurrent queries.
     const contact = await store.getContact(ticket.contactId);
     const messages = await store.listMessages(ticket.id, { includeNotes: true });
@@ -2748,6 +3111,30 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       scheduledReplies,
       followUp,
     };
+  }
+
+  async function recordView(ticketId: string, agentId: string, context: RequestContext | null) {
+    try {
+      if (!(await auditSettings()).views) return;
+      const at = now();
+      await store.insertAuditView(
+        {
+          at,
+          actor: "agent",
+          agentId,
+          action: "ticket.viewed",
+          targetType: "ticket",
+          targetId: ticketId,
+          ticketId,
+          data: {},
+          ip: context?.ip?.slice(0, 100) || null,
+          userAgent: context?.userAgent?.slice(0, 300) || null,
+        },
+        new Date(at.getTime() - VIEW_EVERY_MS)
+      );
+    } catch (error) {
+      log("error", "audit: a view couldn't be recorded (is 0014_audit applied?)", { ticketId, error: String(error) });
+    }
   }
 
   /**
@@ -3167,6 +3554,12 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     } catch (error) {
       log("warn", "removing old reply addresses failed (is 0010_reply_by_email applied?)", { error: String(error) });
     }
+    let auditDeleted = 0;
+    try {
+      auditDeleted = await store.deleteAudit(new Date(now().getTime() - (await auditSettings()).retentionDays * DAY));
+    } catch (error) {
+      log("warn", "removing old audit entries failed (is 0014_audit applied?)", { error: String(error) });
+    }
     const stale = await store.listStaleQueued(new Date(now().getTime() - 10 * 60_000));
     for (const message of stale) {
       await store.updateMessage(message.id, { deliveryStatus: "failed", deliveryError: "Sending didn't finish. Try again." });
@@ -3189,7 +3582,123 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     }
     const scheduledSummary = scheduled && scheduled.sent + scheduled.held + scheduled.failed > 0 ? { scheduled } : {};
     const followUpSummary = followUps && followUps.sent + followUps.solved + followUps.skipped > 0 ? { followUps } : {};
-    return { channels: summary, staleFailed: stale.length, ...scheduledSummary, ...followUpSummary, ...(aiSummary ? { ai: aiSummary } : {}) };
+    return {
+      channels: summary,
+      staleFailed: stale.length,
+      ...scheduledSummary,
+      ...followUpSummary,
+      ...(auditDeleted ? { auditDeleted } : {}),
+      ...(aiSummary ? { ai: aiSummary } : {}),
+    };
+  }
+
+  // -------------------------------------------------------------- audit log
+
+  type AuditFilters = {
+    /** An agent's id, or "system", "autopilot" or "follow-ups". */
+    actor?: string;
+    /** An action, or with a trailing ".", every action that starts with it ("settings."). */
+    action?: string;
+    /** A ticket's id, or the id of what an entry is about. */
+    target?: string;
+    from?: Date | string;
+    to?: Date | string;
+  };
+
+  function auditQuery(filters: AuditFilters) {
+    const date = (value: Date | string | undefined, name: string) => {
+      if (value === undefined || value === null || value === "") return undefined;
+      const parsed = new Date(value);
+      if (!Number.isFinite(parsed.getTime())) throw new SupportError("invalid", `Choose a valid ${name} date.`);
+      return parsed;
+    };
+    const actor = filters.actor?.trim() || undefined;
+    const kind = actor && actor !== "agent" && actor !== "email" && AUDIT_ACTORS.includes(actor as AuditActor) ? (actor as AuditActor) : undefined;
+    return {
+      ...(kind ? { actor: kind } : actor ? { agentId: actor } : {}),
+      action: filters.action?.trim() || undefined,
+      target: filters.target?.trim() || undefined,
+      from: date(filters.from, "start"),
+      to: date(filters.to, "end"),
+    };
+  }
+
+  const agentRef = (agents: Map<string, Agent>, id: string | null) => (id ? { id, name: agents.get(id)?.name ?? null } : null);
+
+  /**
+   * The audit log, newest first, 50 at a time (up to 200): `next` is the cursor for the page after.
+   * Admins only (the "audit" permission). Filters: `actor` (an agent's id, or "system", "autopilot"
+   * or "follow-ups"), `action` (exact, or a prefix ending in "."), `target` (a ticket's id or the
+   * id of what an entry is about), `from` and `to`.
+   */
+  async function listAudit(input: AuditFilters & { agentId: string; cursor?: string | null; limit?: number; context?: RequestContext | null }) {
+    await authorize(input.agentId, "audit", input.context);
+    const before = input.cursor ? readAuditCursor(input.cursor) : null;
+    if (input.cursor && !before) throw new SupportError("invalid", "That page no longer exists. Start from the first page.");
+    const limit = Math.min(Math.max(Math.round(input.limit ?? 50), 1), 200);
+    const rows = await store.listAudit({ ...auditQuery(input), before: before ?? undefined, limit: limit + 1 });
+    const agents = await agentsById().catch(() => new Map<string, Agent>());
+    const items = rows.slice(0, limit).map((entry) => ({ ...entry, agent: agentRef(agents, entry.agentId) }));
+    return { items, next: rows.length > limit ? auditCursor(rows[limit - 1]!) : null };
+  }
+
+  /**
+   * The audit log as CSV, newest first, up to 10,000 entries with the same filters as `listAudit`.
+   * Admins only. The export is itself recorded, with its filters.
+   */
+  async function exportAudit(input: AuditFilters & { agentId: string; context?: RequestContext | null }) {
+    await authorize(input.agentId, "audit", input.context);
+    const query = auditQuery(input);
+    const entries: AuditEntry[] = [];
+    let before: { at: Date; id: string } | undefined;
+    while (entries.length < AUDIT_EXPORT_MAX) {
+      const limit = Math.min(1000, AUDIT_EXPORT_MAX - entries.length);
+      const page = await store.listAudit({ ...query, before, limit });
+      entries.push(...page);
+      if (page.length < limit) break;
+      before = { at: page.at(-1)!.at, id: page.at(-1)!.id };
+    }
+    const agents = await agentsById().catch(() => new Map<string, Agent>());
+    const csv = auditCsv(entries, new Map([...agents].map(([id, agent]) => [id, agent.name])));
+    await record({
+      agentId: input.agentId,
+      action: "audit.exported",
+      data: { rows: entries.length, filters: { actor: input.actor ?? null, action: query.action ?? null, target: query.target ?? null, from: query.from ?? null, to: query.to ?? null } },
+      context: input.context,
+    });
+    return { filename: `audit-${now().toISOString().slice(0, 10)}.csv`, csv, rows: entries.length, truncated: entries.length >= AUDIT_EXPORT_MAX };
+  }
+
+  /** How long entries are kept and whether ticket views are recorded. */
+  function getAuditSettings(): Promise<AuditSettings> {
+    return auditSettings();
+  }
+
+  /** Admins only. `retentionDays` 30 to 3650; old entries go on the next `runScheduled`. */
+  async function updateAuditSettings(input: Partial<AuditSettings> & { agentId: string; context?: RequestContext | null }): Promise<AuditSettings> {
+    await authorize(input.agentId, "audit", input.context);
+    const current = await auditSettings();
+    const checked = checkAuditSettings({ retentionDays: input.retentionDays ?? current.retentionDays, views: input.views ?? current.views });
+    if ("error" in checked) throw new SupportError("invalid", checked.error);
+    await store.transaction(async (tx) => {
+      await tx.saveAuditSettings(checked.settings, input.agentId, now());
+      await record({ agentId: input.agentId, action: "settings.audit", targetType: "setting", targetId: "audit", data: changes(current, checked.settings), context: input.context }, tx);
+    });
+    return checked.settings;
+  }
+
+  /**
+   * Records that someone signed in to your app but isn't on the support team was refused.
+   * `createSupportHandler` calls it for each 403; call it from your own API layer the same way.
+   */
+  async function recordRefusedSignIn(input: { agentId: string; context?: RequestContext | null }) {
+    await record({ agentId: input.agentId || null, action: "access.refused", targetType: "agent", targetId: input.agentId || null, data: { reason: "not_on_team" }, context: input.context });
+  }
+
+  /** An agent's role and what it allows, for the screens: `agent/session` returns it. Doesn't call the directory. */
+  function access(agent: Agent) {
+    const role = roleFor(agent);
+    return { role, permissions: permissionsOf(role, matrix) };
   }
 
   return {
@@ -3219,6 +3728,12 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     listTickets,
     getTicket,
     stats,
+    listAudit,
+    exportAudit,
+    getAuditSettings,
+    updateAuditSettings,
+    recordRefusedSignIn,
+    access,
     counts: (viewerId: string) => store.countTickets({ assigneeId: viewerId }),
     markRead: (ticketId: string, readerId: string) => store.markRead(ticketId, readerId, now()),
     searchCustomers: (query: string) => directory.searchCustomers(query),

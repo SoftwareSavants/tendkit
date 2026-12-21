@@ -229,7 +229,7 @@ describe("insights with AI", () => {
     t.set("2026-11-03T10:00");
     await t.support.reply({ ticketId: ignored, agentId: "agent_a", text: "I've asked our billing team and will come back to you." });
 
-    await t.support.ai.updateSettings({ draftOnArrival: false });
+    await t.support.ai.updateSettings({ draftOnArrival: false, actorId: "agent_a" });
     t.set("2026-11-03T11:00");
     const undrafted = await t.ask("billing");
     await t.support.runScheduled();

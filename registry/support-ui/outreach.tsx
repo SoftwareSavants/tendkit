@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { useSupport } from "./provider";
+import { useSupport, useCan } from "./provider";
 import type { AutopilotRecord, Outreach, OutreachKind, OutreachOverview, Spike } from "./client";
 import { fillPlaceholders, formatWhen } from "./format";
 import { Sources } from "./ai";
@@ -252,6 +252,8 @@ const PARTS: { key: "used" | "light" | "heavy" | "discarded" | "unhappy" | "flag
 /** In AI settings: each kind of outreach with its track record, and the switch that lets it send on its own. */
 export function OutreachKinds() {
   const { client, t } = useSupport();
+  // Any agent may switch a kind off; switching one on is for admins.
+  const manage = useCan()("autopilot");
   const queryClient = useQueryClient();
   const ai = client.ai;
   const enabled = Boolean(ai?.getOutreachKinds && ai.setOutreachKind);
@@ -282,6 +284,7 @@ export function OutreachKinds() {
                 overview={data}
                 busy={decide.isPending && decide.variables?.kind === kind.kind}
                 error={decide.isError && decide.variables?.kind === kind.kind ? message(decide.error, t("ai.failed")) : null}
+                manage={manage}
                 onDecide={(on) => decide.mutate({ kind: kind.kind, on })}
               />
             ))}
@@ -295,7 +298,21 @@ export function OutreachKinds() {
   );
 }
 
-function KindRow({ kind, overview, busy, error, onDecide }: { kind: OutreachKind; overview: OutreachOverview; busy: boolean; error: string | null; onDecide: (on: boolean) => void }) {
+function KindRow({
+  kind,
+  overview,
+  busy,
+  error,
+  manage,
+  onDecide,
+}: {
+  kind: OutreachKind;
+  overview: OutreachOverview;
+  busy: boolean;
+  error: string | null;
+  manage: boolean;
+  onDecide: (on: boolean) => void;
+}) {
   const { t, locale } = useSupport();
   const { record, stage } = kind;
   const counts = PARTS.map((part) => ({ ...part, value: part.count(record) })).filter((part) => part.value > 0);
@@ -309,7 +326,7 @@ function KindRow({ kind, overview, busy, error, onDecide }: { kind: OutreachKind
         </div>
         <div className="flex items-center gap-2">
           {busy && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
-          {(stage === "eligible" || stage === "paused") && (
+          {(stage === "eligible" || stage === "paused") && manage && (
             <Button type="button" size="sm" disabled={busy || !kind.ready} onClick={() => onDecide(true)}>
               {t(stage === "paused" ? "ai.autopilot.resume" : "ai.autopilot.switchOn")}
             </Button>

@@ -11,6 +11,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { FollowUpSettings } from "../follow-ups";
+import type { AuditSettings } from "../audit";
 
 /*
  * Support tables. Ids that point into your product (customer, user, agent) are text so this
@@ -248,10 +249,11 @@ export const supportScheduledReplies = pgTable(
   ]
 );
 
-/** The team's settings kept in the core: one row, "default". `follow_ups` is null until someone saves them. */
+/** The team's settings kept in the core: one row, "default". Each column is null until someone saves it. */
 export const supportSettings = pgTable("support_settings", {
   id: text("id").primaryKey().default("default"),
   followUps: jsonb("follow_ups").$type<FollowUpSettings | null>(),
+  audit: jsonb("audit").$type<AuditSettings | null>(),
   updatedBy: text("updated_by"),
   updatedAt: updatedAt(),
 });
@@ -283,6 +285,35 @@ export const supportFollowUps = pgTable(
   (t) => [index("support_follow_ups_next_idx").on(t.nextAt)]
 );
 
+/**
+ * The audit log: who did what, when, from where. Inserts only: `0014_audit.sql` adds a trigger that
+ * refuses updates, and rows are deleted only past the retention (`support_settings.audit`).
+ */
+export const supportAudit = pgTable(
+  "support_audit",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    /** agent | email | system | autopilot | follow-ups */
+    actor: text("actor").notNull(),
+    agentId: text("agent_id"),
+    action: text("action").notNull(),
+    targetType: text("target_type"),
+    targetId: text("target_id"),
+    ticketId: uuid("ticket_id"),
+    data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+  },
+  (t) => [
+    index("support_audit_at_idx").on(t.at, t.id),
+    index("support_audit_agent_idx").on(t.agentId, t.at),
+    index("support_audit_action_idx").on(t.action, t.at),
+    index("support_audit_target_idx").on(t.targetId),
+    index("support_audit_ticket_idx").on(t.ticketId, t.at),
+  ]
+);
+
 export const supportSchema = {
   supportContacts,
   supportContactIdentities,
@@ -296,4 +327,5 @@ export const supportSchema = {
   supportScheduledReplies,
   supportSettings,
   supportFollowUps,
+  supportAudit,
 };

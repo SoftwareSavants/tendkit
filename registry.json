@@ -58,6 +58,16 @@
           "path": "registry/support/follow-ups.ts",
           "type": "registry:file",
           "target": "lib/support/follow-ups.ts"
+        },
+        {
+          "path": "registry/support/roles.ts",
+          "type": "registry:file",
+          "target": "lib/support/roles.ts"
+        },
+        {
+          "path": "registry/support/audit.ts",
+          "type": "registry:file",
+          "target": "lib/support/audit.ts"
         }
       ]
     },
@@ -112,6 +122,11 @@
           "path": "registry/support/postgres/migrations/0013_follow_ups.sql",
           "type": "registry:file",
           "target": "lib/support/postgres/0013_follow_ups.sql"
+        },
+        {
+          "path": "registry/support/postgres/migrations/0014_audit.sql",
+          "type": "registry:file",
+          "target": "lib/support/postgres/0014_audit.sql"
         }
       ]
     },
@@ -166,6 +181,11 @@
           "path": "registry/support/d1/migrations/0013_follow_ups.sql",
           "type": "registry:file",
           "target": "lib/support/d1/0013_follow_ups.sql"
+        },
+        {
+          "path": "registry/support/d1/migrations/0014_audit.sql",
+          "type": "registry:file",
+          "target": "lib/support/d1/0014_audit.sql"
         }
       ]
     },
@@ -628,6 +648,11 @@
           "target": "components/support/follow-ups.tsx"
         },
         {
+          "path": "registry/support-ui/audit-log.tsx",
+          "type": "registry:file",
+          "target": "components/support/audit-log.tsx"
+        },
+        {
           "path": "registry/support-ui/ai.tsx",
           "type": "registry:file",
           "target": "components/support/ai.tsx"
@@ -761,7 +786,7 @@
       "name": "starter",
       "type": "registry:item",
       "title": "Starter",
-      "description": "A running Tendkit in a Next.js app: the service and its API route set up from environment variables, the agent inbox at /inbox, the customer portal at /support, alert emails, attachments on disk or S3, and a development sign-in to replace with your auth.",
+      "description": "A running Tendkit in a Next.js app: the service and its API route set up from environment variables, the agent inbox at /inbox (with an audit log for admins at /inbox/audit), the customer portal at /support, alert emails, attachments on disk or S3, and a development sign-in to replace with your auth.",
       "dependencies": [
         "drizzle-orm@^0.45",
         "postgres@^3",
@@ -857,6 +882,11 @@
           "path": "registry/starter/app/inbox/follow-ups/page.tsx",
           "type": "registry:file",
           "target": "app/inbox/follow-ups/page.tsx"
+        },
+        {
+          "path": "registry/starter/app/inbox/audit/page.tsx",
+          "type": "registry:file",
+          "target": "app/inbox/audit/page.tsx"
         },
         {
           "path": "registry/starter/app/support/layout.tsx",

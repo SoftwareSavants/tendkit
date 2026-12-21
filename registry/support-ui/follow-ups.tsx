@@ -72,7 +72,7 @@ export function SupportFollowUpSettings() {
       <section className="space-y-3">
         <div className="space-y-1">
           <h2 className="text-sm font-medium">{t("followUps.settings.steps")}</h2>
-          <p className="text-sm text-muted-foreground">{t("followUps.settings.stepsHelp")}</p>
+          <p className="text-sm text-muted-foreground">{t("followUps.settings.stepsHelp", { name: "{name}", agent: "{agent}", ticket: "{ticket}" })}</p>
         </div>
         <ol className="space-y-3">
           {form.steps.map((step, index) => (

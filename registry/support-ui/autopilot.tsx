@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { useSupport } from "./provider";
+import { useSupport, useCan } from "./provider";
 import type { AutopilotExample, AutopilotMode, AutopilotOverview, AutopilotRecord, AutopilotTopic, Suggestion, TicketDetail, TimelineEvent, TimelineMessage } from "./client";
 import { formatWhen } from "./format";
 import { SuggestionSources, languageName } from "./ai";
@@ -45,6 +45,8 @@ const PARTS: { key: "used" | "light" | "heavy" | "discarded" | "unhappy" | "flag
 /** The Autopilot section of AI settings. */
 export function AutopilotSettings() {
   const { client, t, locale } = useSupport();
+  // Any agent may stop it; starting it, switching topics on and the thresholds are for admins.
+  const manage = useCan()("autopilot");
   const queryClient = useQueryClient();
   const ai = client.ai;
   const enabled = Boolean(ai?.getAutopilot && ai.setAutopilotTopic);
@@ -80,7 +82,7 @@ export function AutopilotSettings() {
               <p className="text-muted-foreground">{t("ai.autopilot.stoppedBy", { name: data.stoppedBy.name, when: formatWhen(data.stoppedAt, locale) })}</p>
             )}
           </div>
-          {ai?.setAutopilot && (
+          {ai?.setAutopilot && manage && (
             <Button type="button" size="sm" disabled={stop.isPending} onClick={() => stop.mutate(false)}>
               {stop.isPending && <Loader2 className="size-4 animate-spin" />}
               {t("ai.autopilot.start")}
@@ -102,6 +104,7 @@ export function AutopilotSettings() {
                 key={topic.topic}
                 topic={topic}
                 overview={data}
+                manage={manage}
                 busy={decide.isPending && decide.variables?.topic === topic.topic}
                 error={decide.isError && decide.variables?.topic === topic.topic ? message(decide.error, t("ai.failed")) : null}
                 onSwitchOn={() => setSwitchingOn(topic)}
@@ -110,7 +113,7 @@ export function AutopilotSettings() {
               />
             ))}
           </ul>
-          <Bar overview={data} />
+          <Bar overview={data} manage={manage} />
         </>
       ) : (
         <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("ai.autopilot.empty")}</p>
@@ -140,9 +143,12 @@ function TopicRow({
   onSwitchOn,
   onDecide,
   onRead,
+  manage,
 }: {
   topic: AutopilotTopic;
   overview: AutopilotOverview;
+  /** May switch it on and change its mode, not only off. */
+  manage: boolean;
   busy: boolean;
   error: string | null;
   onSwitchOn: () => void;
@@ -171,12 +177,12 @@ function TopicRow({
         </div>
         <div className="flex items-center gap-2">
           {busy && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
-          {stage === "eligible" && (
+          {stage === "eligible" && manage && (
             <Button type="button" size="sm" disabled={busy} onClick={onSwitchOn}>
               {t("ai.autopilot.switchOn")}
             </Button>
           )}
-          {stage === "paused" && (
+          {stage === "paused" && manage && (
             <Button type="button" size="sm" disabled={busy || !topic.ready} onClick={() => onDecide({ on: true })}>
               {t("ai.autopilot.resume")}
             </Button>
@@ -230,7 +236,7 @@ function TopicRow({
       )}
 
       {stage === "on" && topic.mode && (
-        <fieldset className="flex flex-wrap gap-x-4 gap-y-1 text-sm" disabled={busy}>
+        <fieldset className="flex flex-wrap gap-x-4 gap-y-1 text-sm" disabled={busy || !manage}>
           <legend className="sr-only">{t("ai.autopilot.modeLabel", { topic: topic.topic })}</legend>
           {(["hold", "immediate"] as const).map((mode) => (
             <label key={mode} className="inline-flex items-center gap-1.5">
@@ -259,7 +265,7 @@ function TopicRow({
 }
 
 /** The bar a topic has to clear, and the only way a team can move it: up. */
-function Bar({ overview }: { overview: AutopilotOverview }) {
+function Bar({ overview, manage }: { overview: AutopilotOverview; manage: boolean }) {
   const { client, t } = useSupport();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -282,7 +288,7 @@ function Bar({ overview }: { overview: AutopilotOverview }) {
     <div className="space-y-2 text-sm text-muted-foreground">
       <p>
         {t("ai.autopilot.rule", { drafts: overview.minDrafts, days: overview.windowDays, rate: percent(overview.minRate) })}{" "}
-        {client.ai?.setAutopilot && !open && (
+        {client.ai?.setAutopilot && manage && !open && (
           <button type="button" onClick={() => setOpen(true)} className="underline underline-offset-2 hover:text-foreground">
             {t("ai.autopilot.raise")}
           </button>

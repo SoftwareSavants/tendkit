@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSupportHandler, type SupportCustomer, type SupportHandlerOptions, type SupportService } from "../registry/support/handler";
 import { diskStorage } from "../registry/support/storage/disk";
+import { SUPPORT_PERMISSIONS } from "../registry/support/roles";
 import { createSupportClient, createSupportPortalClient, getSupportSession } from "../registry/support-ui/fetch-client";
 import { DRAFT, setupAi } from "./ai-helpers";
 import { HOUR, emailCapabilities, fakeChannel, inbound, setup } from "./helpers";
@@ -186,7 +187,7 @@ describe("security", () => {
     expect((await app.handler(call("agent/counts", undefined, { as: "usr_emma" }))).status).toBe(403);
     expect((await app.handler(call("agent/listAgents", undefined, { as: "agent_x" }))).status).toBe(403);
     expect((await app.handler(call("agent/counts"))).status).toBe(200);
-    expect(await getSupportSession({ fetch: app.fetchAs("agent_k") })).toEqual({ id: "agent_k", ai: false });
+    expect(await getSupportSession({ fetch: app.fetchAs("agent_k") })).toEqual({ id: "agent_k", ai: false, role: "admin", permissions: [...SUPPORT_PERMISSIONS] });
     await expect(getSupportSession({ fetch: app.fetchAs("usr_emma") })).rejects.toMatchObject({ status: 403 });
 
     expect((await app.handler(call("portal/list", undefined, { as: null }))).status).toBe(401);
@@ -559,7 +560,7 @@ describe("with AI", () => {
     expect(settings).toMatchObject({ guidance: "Never promise a payout date we can't see.", topics: ["payouts", "billing"], actions: [], selfServe: false });
     expect(settings.sources).toEqual([{ id: "docs", articles: 2, syncedAt: "2026-11-03T09:00:00.000Z" }]);
     expect(await mount(t.support, { customer: undefined }).inbox("agent_a", true).ai!.getSettings()).not.toHaveProperty("selfServe");
-    expect(await getSupportSession({ fetch: app.fetchAs("agent_a") })).toEqual({ id: "agent_a", ai: true });
+    expect(await getSupportSession({ fetch: app.fetchAs("agent_a") })).toEqual({ id: "agent_a", ai: true, role: "admin", permissions: [...SUPPORT_PERMISSIONS] });
 
     const insights = await app.inbox("agent_a", true).ai!.insights!({ from: new Date("2026-10-27T00:00:00Z"), to: new Date("2026-11-04T00:00:00Z") });
     expect(insights).toHaveProperty("topics");
@@ -568,7 +569,7 @@ describe("with AI", () => {
 
   it("answers in the portal with only what the customer may see of the sources", async () => {
     const t = await setupAi({ main: (model) => (model.system.includes("customer portal") ? ANSWER : DRAFT) });
-    await t.support.ai.updateSettings({ selfServe: true });
+    await t.support.ai.updateSettings({ selfServe: true, actorId: "agent_a" });
     const app = mount(t.support);
     const emma = app.portal("usr_emma");
     expect((await emma.list()).ask).toBe(true);

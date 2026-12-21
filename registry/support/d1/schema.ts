@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text, unique } from "drizzle-orm/sqlite-core";
 import type { FollowUpSettings } from "../follow-ups";
+import type { AuditSettings } from "../audit";
 
 /*
  * Support tables for SQLite and Cloudflare D1. Same shape as the Postgres schema: ids that point
@@ -246,10 +247,11 @@ export const supportScheduledReplies = sqliteTable(
   ]
 );
 
-/** The team's settings kept in the core: one row, "default". `follow_ups` is null until someone saves them. */
+/** The team's settings kept in the core: one row, "default". Each column is null until someone saves it. */
 export const supportSettings = sqliteTable("support_settings", {
   id: text("id").primaryKey().default("default"),
   followUps: text("follow_ups", { mode: "json" }).$type<FollowUpSettings | null>(),
+  audit: text("audit", { mode: "json" }).$type<AuditSettings | null>(),
   updatedBy: text("updated_by"),
   updatedAt: updatedAt(),
 });
@@ -279,4 +281,33 @@ export const supportFollowUps = sqliteTable(
     updatedAt: updatedAt(),
   },
   (t) => [index("support_follow_ups_next_idx").on(t.nextAt)]
+);
+
+/**
+ * The audit log: who did what, when, from where. Inserts only: `0014_audit.sql` adds a trigger that
+ * refuses updates, and rows are deleted only past the retention (`support_settings.audit`).
+ */
+export const supportAudit = sqliteTable(
+  "support_audit",
+  {
+    id: id(),
+    at: ms("at").notNull().default(now),
+    /** agent | email | system | autopilot | follow-ups */
+    actor: text("actor").notNull(),
+    agentId: text("agent_id"),
+    action: text("action").notNull(),
+    targetType: text("target_type"),
+    targetId: text("target_id"),
+    ticketId: text("ticket_id"),
+    data: text("data", { mode: "json" }).$type<Record<string, unknown>>().notNull().default({}),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+  },
+  (t) => [
+    index("support_audit_at_idx").on(t.at, t.id),
+    index("support_audit_agent_idx").on(t.agentId, t.at),
+    index("support_audit_action_idx").on(t.action, t.at),
+    index("support_audit_target_idx").on(t.targetId),
+    index("support_audit_ticket_idx").on(t.ticketId, t.at),
+  ]
 );
