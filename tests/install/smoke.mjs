@@ -112,7 +112,7 @@ if (signedIn) await step("a viewer reads the ticket and writes a note, and can't
   await ok("agent/addNote", { ticketId, text: "The invoice is in the March batch.", attachmentIds: [] }, viewerCookie);
   const reply = await call("agent/reply", { ticketId, text: "Hello", attachmentIds: [], status: "waiting" }, viewerCookie);
   assert.equal(reply.status, 403);
-  assert.match((await reply.json()).message, /Viewers can't reply/);
+  assert.match(reply.data.error.message, /Viewers can't reply/);
   assert.equal((await call("agent/listAudit", {}, viewerCookie)).status, 403);
 });
 
