@@ -62,7 +62,7 @@ export function SupportWorkspace({
       <WorkspaceContext.Provider value={state}>
         <div ref={root} className="min-w-0">
           {split ? (
-            <div className="grid grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)] items-start gap-6">
+            <div className="grid grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)] items-start gap-6">
               <div
                 className="sticky -me-2 overflow-y-auto pe-2 [scrollbar-gutter:stable] [scrollbar-width:thin]"
                 style={{ top: stickyTop, maxHeight: listHeight ?? `calc(100svh - ${stickyTop}px)` }}

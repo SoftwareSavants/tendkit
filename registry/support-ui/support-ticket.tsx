@@ -110,7 +110,7 @@ export function SupportTicket({ ticketId }: { ticketId: string }) {
           <Skeleton className="h-7 w-2/3 max-w-md" />
           <Skeleton className="h-4 w-1/2 max-w-sm" />
         </div>
-        <div className="grid gap-6 @4xl:grid-cols-[minmax(0,1fr)_17rem]">
+        <div className="grid gap-6 @3xl:grid-cols-[minmax(0,1fr)_16rem] @5xl:grid-cols-[minmax(0,1fr)_18rem]">
           <div className="space-y-4 rounded-lg border p-4">
             {[0, 1].map((i) => (
               <div key={i} className="flex gap-3">
@@ -181,7 +181,7 @@ export function SupportTicket({ ticketId }: { ticketId: string }) {
         </div>
       </div>
 
-      <div className="grid items-start gap-6 @4xl:grid-cols-[minmax(0,1fr)_17rem]">
+      <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_16rem] @5xl:grid-cols-[minmax(0,1fr)_18rem]">
         <div className="min-w-0 space-y-3">
           <Timeline detail={detail} agents={agents.data ?? []} />
           <ScheduledReplies detail={detail} agents={agents.data ?? []} />
@@ -636,7 +636,7 @@ function CustomerSidebar({ detail }: { detail: TicketDetail }) {
   const heading = "text-xs font-medium text-muted-foreground";
 
   return (
-    <aside className="space-y-4 @4xl:sticky @4xl:top-6">
+    <aside className="space-y-4 @3xl:sticky @3xl:top-6">
       {customerPanel?.(detail)}
       <div className="divide-y rounded-lg border bg-card">
         <section className="space-y-3 p-4">
