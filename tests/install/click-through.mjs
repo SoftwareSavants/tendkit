@@ -167,6 +167,13 @@ try {
     if (target !== "2") throw new Error(`The first reply target reads ${target}`);
   });
 
+  await step("library: the admin opens it and sees each section", async () => {
+    await agent.goto(`${base}/inbox/library`);
+    for (const name of ["Saved replies", "Macros", "Custom fields", "Tags"]) await agent.getByRole("heading", { name, exact: true }).waitFor();
+    await agent.getByText("No saved replies yet.").waitFor();
+    await agent.getByRole("button", { name: "New macro" }).waitFor();
+  });
+
   await step("audit log: the admin filters it and changes how long it is kept", async () => {
     await agent.goto(`${base}/inbox/audit`);
     await agent.getByRole("heading", { name: "Audit log" }).waitFor();

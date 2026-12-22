@@ -71,12 +71,14 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
   const ai = can("copilot") ? client.ai : undefined;
   const suggestion = ai && !blocked ? detail.suggestion ?? null : null;
   const [discarded, setDiscarded] = useState<string | null>(null);
+  /** A suggestion a saved reply or a macro replaced: hidden here, not thrown away, so it doesn't count against the draft. */
+  const [setAside, setSetAside] = useState<string | null>(null);
   // A reply Autopilot is holding isn't offered for the box: it goes out by itself unless the agent stops it.
   const held = suggestion?.kind === "draft" && suggestion.autopilot === "held" ? suggestion : null;
   // Questions come before the draft: it isn't offered, and doesn't fill the box, until they're answered or skipped.
   const [skipped, setSkipped] = useState<string | null>(null);
   const asking = ai?.answerQuestions && suggestion?.questions?.length && suggestion.id !== skipped && suggestion.id !== discarded && !held ? suggestion : null;
-  const draft = suggestion?.kind === "draft" && suggestion.text && suggestion.id !== discarded && !held && !asking ? suggestion : null;
+  const draft = suggestion?.kind === "draft" && suggestion.text && suggestion.id !== discarded && suggestion.id !== setAside && !held && !asking ? suggestion : null;
   const leftToAgent = useAutopilotReason(draft);
   /** The suggestion the text in the box started from. */
   const [draftId, setDraftId] = useState<string | null>(null);
@@ -84,6 +86,14 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
   const [busy, setBusy] = useState<string | null>(null);
   const offered = useRef<string | null>(null);
   const applied = Boolean(draft && draftId === draft.id && text.trim());
+  /** Whether `value` is the suggested reply as it came, so nothing of the agent's would be lost by replacing it. */
+  const isUntouchedDraft = (value: string) => Boolean(draft && draftId === draft.id && value.trim() === (draft.text ?? "").trim());
+  /** Text from a saved reply or a macro takes the place of the suggestion: its bar, sources and actions go. */
+  const replaceDraft = () => {
+    if (!draft) return;
+    setSetAside(draft.id);
+    setDraftId(null);
+  };
   // What the suggested reply assumes was done and nobody has approved or skipped yet.
   const undecided = applied && ai?.runAction ? undecidedActions(draft?.actions) : [];
   /** Set when the agent pressed Send with those still open: how they wanted it sent, and when. */
@@ -208,10 +218,16 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
             agent: firstName(agents.data?.find((a) => a.id === viewerId)?.name),
           });
     const around = `${text.slice(0, slash.start)}${text.slice(slash.end)}`;
-    setText(`${text.slice(0, slash.start)}${filled}${text.slice(slash.end)}`);
-    // An answer put into an empty box replaces the suggestion: the reply no longer starts from it.
-    if (!around.trim()) setDraftId(null);
-    caret.current = slash.start + filled.length;
+    // Into an empty box, or one holding only the untouched suggestion, it replaces the suggestion:
+    // the reply no longer starts from it. Words the agent wrote stay where they are.
+    if (!around.trim() || isUntouchedDraft(around)) {
+      replaceDraft();
+      setText(filled);
+      caret.current = filled.length;
+    } else {
+      setText(`${text.slice(0, slash.start)}${filled}${text.slice(slash.end)}`);
+      caret.current = slash.start + filled.length;
+    }
     setSlash(null);
   };
   /** The reply to save as an approved answer, while its dialog is open. */
@@ -353,7 +369,10 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
         const before = text;
         if (before.trim()) setHistory((h) => [...h, before]);
         setMode("reply");
-        setText(before.trim() ? `${before.trimEnd()}\n\n${result.reply}` : result.reply);
+        // An untouched suggestion gives way to the macro's reply; the agent's own words stay, above it.
+        const replace = !before.trim() || (mode === "reply" && isUntouchedDraft(before));
+        if (replace) replaceDraft();
+        setText(replace ? result.reply : `${before.trimEnd()}\n\n${result.reply}`);
         requestAnimationFrame(() => box.current?.focus());
       }
       if (result.status) setMacroStatus(result.status);
