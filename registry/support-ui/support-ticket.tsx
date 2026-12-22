@@ -34,6 +34,7 @@ import { AutopilotMark, OutreachMark, autopilotMark, outreachMark } from "./auto
 import { ScheduledReplies } from "./send-later";
 import { FollowUpMark, TicketFollowUp, describeFollowUpEvent, followUpMark } from "./follow-ups";
 import { TicketSla, describeSlaEvent } from "./sla";
+import { TicketFields, TicketTags } from "./macros";
 
 /** One ticket: the conversation, the reply box, and the customer next to it. */
 export function SupportTicket({ ticketId }: { ticketId: string }) {
@@ -685,6 +686,8 @@ function CustomerSidebar({ detail }: { detail: TicketDetail }) {
           )}
         </section>
 
+        <TicketTags detail={detail} />
+        <TicketFields detail={detail} />
         <TicketSla detail={detail} />
 
         {detail.accountFacts && detail.accountFacts.length > 0 && (

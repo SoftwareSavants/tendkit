@@ -12,7 +12,8 @@
 export const SUPPORT_ROLES = ["admin", "agent", "viewer"] as const;
 
 /**
- * admin: everything, including settings, Autopilot, broadcasts, deleting and the audit log.
+ * admin: everything, including settings, Autopilot, broadcasts, deleting, the audit log and the
+ * team's saved replies, macros, fields and tags.
  * agent: the day-to-day work and Copilot. viewer: reads every ticket and writes internal notes.
  */
 export type SupportRole = (typeof SUPPORT_ROLES)[number];
@@ -27,6 +28,8 @@ export const SUPPORT_PERMISSIONS = [
   "assign",
   /** Open, waiting, solved. */
   "status",
+  /** Add or remove a ticket's tags, set its custom fields and its customer's. */
+  "tag",
   /** Mark a ticket as spam, which blocks its sender, and undo it. */
   "spam",
   /** Link a ticket to a customer, change its contact. */
@@ -55,6 +58,8 @@ export const SUPPORT_PERMISSIONS = [
   "delete",
   /** Read and export the audit log, change its settings. */
   "audit",
+  /** Manage the team's saved replies, macros, custom fields and tag list. Anyone may keep personal saved replies. */
+  "library",
 ] as const;
 
 export type SupportPermission = (typeof SUPPORT_PERMISSIONS)[number];
@@ -66,6 +71,7 @@ export const DEFAULT_PERMISSIONS: Record<SupportPermission, readonly SupportRole
   upload: ["admin", "agent", "viewer"],
   assign: ["admin", "agent"],
   status: ["admin", "agent"],
+  tag: ["admin", "agent"],
   spam: ["admin", "agent"],
   link: ["admin", "agent"],
   follow_up: ["admin", "agent"],
@@ -80,6 +86,7 @@ export const DEFAULT_PERMISSIONS: Record<SupportPermission, readonly SupportRole
   broadcast: ["admin"],
   delete: ["admin"],
   audit: ["admin"],
+  library: ["admin"],
 };
 
 /** `createSupport({ permissions })`: the roles allowed for each permission you change. Admins keep every permission. */
@@ -128,6 +135,7 @@ const DOING: Record<SupportPermission, string> = {
   upload: "upload files",
   assign: "assign tickets",
   status: "change a ticket's status",
+  tag: "change a ticket's tags or fields",
   spam: "mark tickets as spam",
   link: "change a ticket's customer or contact",
   follow_up: "change a ticket's follow-ups",
@@ -142,6 +150,7 @@ const DOING: Record<SupportPermission, string> = {
   broadcast: "message customers about an incident",
   delete: "delete approved answers",
   audit: "see the audit log",
+  library: "change the team's saved replies, macros, fields or tags",
 };
 
 const PLURAL: Record<SupportRole, string> = { admin: "Admins", agent: "Agents", viewer: "Viewers" };

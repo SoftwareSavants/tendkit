@@ -78,6 +78,11 @@
           "path": "registry/support/audit.ts",
           "type": "registry:file",
           "target": "lib/support/audit.ts"
+        },
+        {
+          "path": "registry/support/library.ts",
+          "type": "registry:file",
+          "target": "lib/support/library.ts"
         }
       ]
     },
@@ -142,6 +147,11 @@
           "path": "registry/support/postgres/migrations/0015_sla.sql",
           "type": "registry:file",
           "target": "lib/support/postgres/0015_sla.sql"
+        },
+        {
+          "path": "registry/support/postgres/migrations/0016_library.sql",
+          "type": "registry:file",
+          "target": "lib/support/postgres/0016_library.sql"
         }
       ]
     },
@@ -206,6 +216,11 @@
           "path": "registry/support/d1/migrations/0015_sla.sql",
           "type": "registry:file",
           "target": "lib/support/d1/0015_sla.sql"
+        },
+        {
+          "path": "registry/support/d1/migrations/0016_library.sql",
+          "type": "registry:file",
+          "target": "lib/support/d1/0016_library.sql"
         }
       ]
     },
@@ -679,6 +694,16 @@
           "target": "components/support/audit-log.tsx"
         },
         {
+          "path": "registry/support-ui/macros.tsx",
+          "type": "registry:file",
+          "target": "components/support/macros.tsx"
+        },
+        {
+          "path": "registry/support-ui/library.tsx",
+          "type": "registry:file",
+          "target": "components/support/library.tsx"
+        },
+        {
           "path": "registry/support-ui/ai.tsx",
           "type": "registry:file",
           "target": "components/support/ai.tsx"
@@ -923,6 +948,11 @@
           "path": "registry/starter/app/inbox/sla/page.tsx",
           "type": "registry:file",
           "target": "app/inbox/sla/page.tsx"
+        },
+        {
+          "path": "registry/starter/app/inbox/library/page.tsx",
+          "type": "registry:file",
+          "target": "app/inbox/library/page.tsx"
         },
         {
           "path": "registry/starter/app/inbox/audit/page.tsx",

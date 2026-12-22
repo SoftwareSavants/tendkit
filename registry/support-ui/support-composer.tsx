@@ -7,9 +7,10 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useSupport, useCan } from "./provider";
-import type { Address, ApprovedAnswer, FileInfo, TicketDetail } from "./client";
+import type { Address, FileInfo, Macro, TicketDetail } from "./client";
 import { contactLabel, fillPlaceholders, formatBytes } from "./format";
-import { AnswerPicker, ApprovedAnswerDialog, answerOptionId, matchAnswers } from "./memory";
+import { ApprovedAnswerDialog, matchAnswers } from "./memory";
+import { MACRO_EVENT, MacroMenu, ReplyPicker, fillVariables, matchSavedReplies, pickerOptionId, type PickerOption } from "./macros";
 import { DraftBar, DraftQuestions, RefineRow, foreignLanguage, type RefineAction } from "./ai";
 import { ProposedActions, undecidedActions } from "./actions";
 import { HeldReply, useAutopilotReason } from "./autopilot";
@@ -86,7 +87,9 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
   // What the suggested reply assumes was done and nobody has approved or skipped yet.
   const undecided = applied && ai?.runAction ? undecidedActions(draft?.actions) : [];
   /** Set when the agent pressed Send with those still open: how they wanted it sent, and when. */
-  const [confirming, setConfirming] = useState<{ status: "waiting" | "solved"; sendAt?: Date } | null>(null);
+  const [confirming, setConfirming] = useState<{ status: SendStatus; sendAt?: Date } | null>(null);
+  /** The status a macro set for the reply it filled in: Send uses it instead of "waiting". */
+  const [macroStatus, setMacroStatus] = useState<SendStatus | null>(null);
   // Send later, when the client can schedule and this agent has no reply waiting on the ticket already.
   const canSchedule = Boolean(client.scheduleReply) && !detail.scheduledReplies?.some((r) => r.authorId === viewerId);
   const lastMessage = detail.timeline.filter((e) => e.type === "message" && e.message.kind !== "note" && !e.message.auto).at(-1);
@@ -156,14 +159,21 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
     setHistory((h) => h.slice(0, -1));
   };
 
-  // Approved answers, when the client lists them: "/" at the start of a line opens the list, and the
-  // chosen answer goes in with this customer's name in place of {name}. No model is involved.
+  // Saved replies and approved answers, when the client lists them: "/" at the start of a line opens
+  // the list, and the chosen one goes in filled in for this ticket. No model is involved.
+  const savedReplies = useQuery({
+    queryKey: ["support", "saved-replies"],
+    queryFn: () => client.listSavedReplies!(),
+    enabled: Boolean(client.listSavedReplies),
+    staleTime: 60_000,
+  }).data;
   const answers = useQuery({
     queryKey: ["support", "ai", "answers"],
     queryFn: () => ai!.listApprovedAnswers!(),
     enabled: Boolean(ai?.listApprovedAnswers),
     staleTime: 60_000,
   }).data;
+  const hasSaved = Boolean(savedReplies?.length);
   const hasAnswers = Boolean(answers?.length);
   const agents = useQuery({ queryKey: ["support", "agents"], queryFn: () => client.listAgents(), staleTime: 5 * 60_000, enabled: hasAnswers });
   const [slash, setSlash] = useState<{ start: number; end: number; query: string } | null>(null);
@@ -171,24 +181,32 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
   /** Where the agent closed the list with Escape, so it stays closed while they finish that line. */
   const closedSlash = useRef<number | null>(null);
   const trackSlash = (value: string, at: number | null) => {
-    const found = hasAnswers && mode === "reply" && at !== null ? /(^|\n)\/([^\n]*)$/.exec(value.slice(0, at)) : null;
+    const found = (hasAnswers || hasSaved) && mode === "reply" && at !== null ? /(^|\n)\/([^\n]*)$/.exec(value.slice(0, at)) : null;
     const start = found ? found.index + found[1]!.length : null;
     if (start === null) closedSlash.current = null;
     const next = found && start !== closedSlash.current ? { start: start!, end: at!, query: found[2]! } : null;
     if (next?.query !== slash?.query) setActiveAnswer(0);
     setSlash(next);
   };
-  const matches = slash ? matchAnswers(answers ?? [], slash.query, detail.insight?.language ?? null) : [];
+  const matches: PickerOption[] = slash
+    ? [
+        ...matchSavedReplies(savedReplies ?? [], slash.query).map((reply) => ({ kind: "saved" as const, reply })),
+        ...matchAnswers(answers ?? [], slash.query, detail.insight?.language ?? null).map((answer) => ({ kind: "answer" as const, answer })),
+      ]
+    : [];
   // A line that starts with "/" and goes on without matching anything is just a line.
   const picking = slash !== null && (matches.length > 0 || slash.query.length <= 30);
   const firstName = (name: string | null | undefined) => name?.trim().split(/\s+/)[0] ?? null;
-  const chooseAnswer = (answer: ApprovedAnswer) => {
+  const chooseAnswer = (option: PickerOption) => {
     if (!slash) return;
-    const filled = fillPlaceholders(answer.text, {
-      name: firstName(detail.contact.name),
-      company: detail.customer?.name,
-      agent: firstName(agents.data?.find((a) => a.id === viewerId)?.name),
-    });
+    const filled =
+      option.kind === "saved"
+        ? fillVariables(option.reply.body, detail.variables)
+        : fillPlaceholders(option.answer.text, {
+            name: firstName(detail.contact.name),
+            company: detail.customer?.name,
+            agent: firstName(agents.data?.find((a) => a.id === viewerId)?.name),
+          });
     const around = `${text.slice(0, slash.start)}${text.slice(slash.end)}`;
     setText(`${text.slice(0, slash.start)}${filled}${text.slice(slash.end)}`);
     // An answer put into an empty box replaces the suggestion: the reply no longer starts from it.
@@ -270,14 +288,14 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
   }, [canSpeak]);
 
   const send = useMutation({
-    mutationFn: ({ status, sendAt }: { status: "waiting" | "solved" | null; sendAt?: Date }) => {
+    mutationFn: ({ status, sendAt }: { status: SendStatus | null; sendAt?: Date }) => {
       const attachmentIds = files.map((f) => f.id);
       if (mode === "note") return client.addNote({ ticketId, text, attachmentIds });
       const input = {
         ticketId,
         text,
         attachmentIds,
-        status: status ?? "waiting",
+        status: status ?? macroStatus ?? "waiting",
         ...(ccEdit ? { cc: ccEdit } : {}),
         ...(applied && draft ? { suggestionId: draft.id } : {}),
       };
@@ -292,6 +310,7 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
       setHistory([]);
       setSlash(null);
       setConfirming(null);
+      setMacroStatus(null);
     },
     onError: (e) => setError(e instanceof Error && e.message ? e.message : t("errors.send")),
     onSettled: () => {
@@ -319,10 +338,45 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
   };
 
   /** Sends (or schedules), unless the reply says something was done that nobody approved: then it asks first. */
-  const trySend = (status: "waiting" | "solved" | null, sendAt?: Date) => {
-    if (mode === "reply" && undecided.length) return setConfirming({ status: status ?? "waiting", sendAt });
+  const trySend = (status: SendStatus | null, sendAt?: Date) => {
+    if (mode === "reply" && undecided.length) return setConfirming({ status: status ?? macroStatus ?? "waiting", sendAt });
     send.mutate({ status, sendAt });
   };
+  // Macros: tags, fields, the assignee and a note apply at once; reply text comes back for the box,
+  // with the status to send it with. Nothing is sent.
+  const canFill = can("reply") && !blocked;
+  const macro = useMutation({
+    mutationFn: (macroId: string) => client.applyMacro!({ ticketId, macroId, fillReply: canFill }),
+    onSuccess: (result) => {
+      setError(null);
+      if (result.reply) {
+        const before = text;
+        if (before.trim()) setHistory((h) => [...h, before]);
+        setMode("reply");
+        setText(before.trim() ? `${before.trimEnd()}\n\n${result.reply}` : result.reply);
+        requestAnimationFrame(() => box.current?.focus());
+      }
+      if (result.status) setMacroStatus(result.status);
+    },
+    onError: (e) => setError(e instanceof Error && e.message ? e.message : t("errors.send")),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["support", "ticket", ticketId] });
+      queryClient.invalidateQueries({ queryKey: ["support", "tickets"] });
+      queryClient.invalidateQueries({ queryKey: ["support", "counts"] });
+    },
+  });
+  const applyMacro = (chosen: Pick<Macro, "id">) => !macro.isPending && macro.mutate(chosen.id);
+  const macroRef = useRef(applyMacro);
+  useLayoutEffect(() => {
+    macroRef.current = applyMacro;
+  });
+  // The command menu applies a macro here, so its reply text lands in this box.
+  useEffect(() => {
+    const onMacro = (event: Event) => macroRef.current({ id: String((event as CustomEvent<string>).detail) });
+    window.addEventListener(MACRO_EVENT, onMacro);
+    return () => window.removeEventListener(MACRO_EVENT, onMacro);
+  }, []);
+
   // R and N, from anywhere on the ticket: the reply box or a note, ready to type in.
   const mod = useModKey();
   const compose = (next: Mode) => {
@@ -463,7 +517,7 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
             </p>
           )}
           <div className="relative">
-            {picking && <AnswerPicker answers={matches} active={activeAnswer} onActive={setActiveAnswer} onChoose={chooseAnswer} />}
+            {picking && <ReplyPicker options={matches} active={activeAnswer} onActive={setActiveAnswer} onChoose={chooseAnswer} />}
             <Textarea
               ref={box}
               value={text}
@@ -497,12 +551,22 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
                   e.currentTarget.blur();
                 }
               }}
-              placeholder={t(mode === "reply" ? (hasAnswers ? "composer.replyPlaceholderAnswers" : "composer.replyPlaceholder") : "composer.notePlaceholder")}
+              placeholder={t(
+                mode !== "reply"
+                  ? "composer.notePlaceholder"
+                  : hasSaved && hasAnswers
+                    ? "composer.replyPlaceholderBoth"
+                    : hasSaved
+                      ? "composer.replyPlaceholderSaved"
+                      : hasAnswers
+                        ? "composer.replyPlaceholderAnswers"
+                        : "composer.replyPlaceholder"
+              )}
               className="min-h-28 resize-y rounded-none border-0 bg-transparent px-4 py-3 leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent"
               aria-label={t(mode === "reply" ? "composer.reply" : "composer.note")}
               aria-keyshortcuts={`${mod === "Ctrl" ? "Control" : "Meta"}+Enter`}
-              aria-controls={picking ? "support-answers" : undefined}
-              aria-activedescendant={picking && matches[activeAnswer] ? answerOptionId(matches[activeAnswer]!.id) : undefined}
+              aria-controls={picking ? "support-picker" : undefined}
+              aria-activedescendant={picking && matches[activeAnswer] ? pickerOptionId(matches[activeAnswer]!) : undefined}
             />
           </div>
           {files.length > 0 && (
@@ -524,6 +588,20 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
             </ul>
           )}
           {error && <p className="px-4 pb-2 text-sm text-destructive">{error}</p>}
+          {mode === "reply" && macroStatus && (
+            <p className="flex items-center gap-1.5 px-4 pb-2 text-xs text-muted-foreground">
+              {t("library.macros.sendsAs", { status: t(`status.${macroStatus}`) })}
+              <button
+                type="button"
+                onClick={() => setMacroStatus(null)}
+                className="rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                aria-label={t("library.macros.keepStatus")}
+                title={t("library.macros.keepStatus")}
+              >
+                <X className="size-3.5" />
+              </button>
+            </p>
+          )}
           {confirming && undecided.length > 0 && (
             <div role="alert" className="mx-3 mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
               <p className="flex min-w-0 flex-1 basis-64 gap-2">
@@ -570,6 +648,7 @@ export function SupportComposer({ detail }: { detail: TicketDetail }) {
                 </>
               )}
               {canSpeak && busy === null && <VoiceButton voice={voice} shortcut={shortcut} />}
+              {client.applyMacro && !voiceOn && <MacroMenu busy={macro.isPending} disabled={busy !== null} onApply={applyMacro} />}
               {mode === "reply" && ai?.saveApprovedAnswer && text.trim() && !picking && !voiceOn && (
                 <Button
                   type="button"
@@ -638,6 +717,8 @@ function SendKeys({ mod }: { mod: string }) {
     </span>
   );
 }
+
+type SendStatus = "open" | "waiting" | "solved";
 
 const PLAIN_VOICE = "tendkit:voice:plain";
 const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;

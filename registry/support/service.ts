@@ -65,6 +65,28 @@ import {
   type SlaView,
 } from "./sla";
 
+import {
+  LIBRARY_LIMITS,
+  checkFieldDefinition,
+  checkFieldValue,
+  checkMacro,
+  checkSavedReply,
+  fieldKeyFrom,
+  normalizeTag,
+  normalizeTags,
+  renderTemplate,
+  templateValues,
+  type FieldDefinition,
+  type FieldScope,
+  type FieldType,
+  type FieldView,
+  type Macro,
+  type MacroAction,
+  type MacroActionType,
+  type SavedReply,
+  type TagSummary,
+} from "./library";
+
 /** How follow-ups move a time outside business hours: to the next opening, or null for the night rule. */
 type Opening = ((at: Date) => Date) | null;
 import {
@@ -487,6 +509,8 @@ export type TicketListItem = Ticket & {
   followUpAt: Date | null;
   /** The SLA target the list shows: the running one due soonest, or a missed one. Null without one. */
   sla: SlaClockView | null;
+  /** Its tags, in the order they were added. */
+  tags: string[];
 };
 
 /** Where a ticket's follow-ups stand, for the ticket's screen. */
@@ -540,6 +564,12 @@ export type TicketDetail = {
   sla: SlaView | null;
   /** With business hours, when they next open, for "Send at the next opening". Null while they're open, or without them. */
   nextOpeningAt: Date | null;
+  /** Its tags, in the order they were added. */
+  tags: string[];
+  /** Every custom field, with this ticket's value (its customer's for a customer field), or null. */
+  fields: FieldView[];
+  /** What each template variable stands for here, for the viewer: saved replies are filled in from it (`renderTemplate`). */
+  variables: Record<string, string>;
 };
 
 export type PortalTicket = Pick<
@@ -628,7 +658,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
    * The agent behind a write, when their role allows `permission`. Anything else is refused with
    * "forbidden" and recorded: no id, someone not on the team, or a role without the permission.
    */
-  async function authorize(agentId: string | null | undefined, permission: SupportPermission, context?: RequestContext | null, actor: AuditActor = "agent"): Promise<Agent> {
+  async function authorize(agentId: string | null | undefined, permission: SupportPermission | null, context?: RequestContext | null, actor: AuditActor = "agent"): Promise<Agent> {
     if (!agentId) throw new SupportError("forbidden", "This needs to know which agent is asking.");
     const agent = (await directory.listAgents()).find((a) => a.id === agentId);
     if (!agent) {
@@ -636,7 +666,8 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       throw new SupportError("forbidden", "Only your support team can do this.");
     }
     const role = roleFor(agent);
-    if (!can(role, permission, matrix)) {
+    // null: anyone on the team, whatever their role.
+    if (permission && !can(role, permission, matrix)) {
       await record({ actor, agentId, action: "access.denied", targetType: "agent", targetId: agentId, data: { permission, role }, context });
       throw new SupportError("forbidden", forbiddenMessage(role, permission));
     }
@@ -3281,15 +3312,19 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
 
   // ----------------------------------------------------------------- reading
 
-  async function listTickets(query: Omit<TicketQuery, "searchCustomerIds">, viewerId: string) {
+  async function listTickets(query: Omit<TicketQuery, "searchCustomerIds" | "tag" | "field"> & { tag?: string; field?: { key: string; value: string } }, viewerId: string) {
     const searchCustomerIds = query.search?.trim()
       ? (await directory.searchCustomers(query.search.trim()).catch(() => [])).map((c) => c.id)
       : undefined;
+    // A tag that can't exist, or a field that doesn't, matches no ticket.
+    const tag = query.tag !== undefined ? (normalizeTag(query.tag) ?? "\u0000") : undefined;
+    const fieldDef = query.field ? (await listFields()).find((f) => f.key === query.field!.key) : undefined;
+    const field = query.field ? { key: query.field.key, value: query.field.value.trim(), appliesTo: fieldDef?.appliesTo ?? ("ticket" as const) } : undefined;
     // Priority needs Copilot's insights; without them it's the longest wait first.
     const sort = query.sort === "priority" && !ai ? "waiting" : query.sort;
     // Topics live in Copilot's tables.
     const topic = ai ? query.topic : undefined;
-    const { items, total } = await store.listTickets({ ...query, topic, sort, searchCustomerIds });
+    const { items, total } = await store.listTickets({ ...query, topic, sort, searchCustomerIds, tag, field });
     const contacts = await store.getContacts([...new Set(items.map((t) => t.contactId))]);
     const customers = await directory.getCustomers([...new Set(items.map((t) => t.customerId).filter((id): id is string => Boolean(id)))]);
     const agents = await agentsById();
@@ -3298,6 +3333,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     const scheduled = await scheduledByTicket(items.map((t) => t.id));
     const followUps = await followUpsFor(items.filter((t) => t.status === "waiting"), scheduled);
     const slas = await slaViews(items);
+    const tags = await libraryRead(new Map<string, string[]>(), () => store.getTicketTags(items.map((t) => t.id)));
     const contactsById = new Map(contacts.map((c) => [c.id, c]));
     const customersById = new Map(customers.map((c) => [c.id, c]));
     const list: TicketListItem[] = items.map((ticket) => {
@@ -3318,6 +3354,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
           return next?.action === "send" ? next.at : null;
         })(),
         sla: slas.get(ticket.id)?.current ?? null,
+        tags: tags.get(ticket.id) ?? [],
       };
     });
     return { items: list, total };
@@ -3359,6 +3396,9 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     const sla = (await slaViews([ticket])).get(ticket.id) ?? null;
     const cal = await calendar();
     const nextOpeningAt = cal.limited && !cal.isOpen(now()) ? cal.nextOpening(now()) : null;
+    const tags = await libraryRead<string[]>([], async () => (await store.getTicketTags([ticket.id])).get(ticket.id) ?? []);
+    const fields = await fieldViews(ticket);
+    const variables = await variablesFor(ticket, viewerId, { contact, customer: customers[0] ?? null, fields });
     for (const row of scheduled.get(ticket.id) ?? []) {
       const files = [];
       for (const fileId of row.attachmentIds) {
@@ -3397,6 +3437,9 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       followUp,
       sla,
       nextOpeningAt,
+      tags,
+      fields,
+      variables,
     };
   }
 
@@ -3476,6 +3519,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       reopened: breakdown.reopened,
       late: breakdown.late,
       sla: await slaTotals(from, to, before.from),
+      ...(await libraryTotals(from, to, before.from)),
     };
   }
 
@@ -3901,6 +3945,377 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     };
   }
 
+  // ------------------------------------- saved replies, macros, tags and fields
+
+  /** A read of the library's tables. A store without them (0016 not applied) reads as empty. */
+  async function libraryRead<T>(fallback: T, read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (error) {
+      log("warn", "saved replies, macros, tags or fields couldn't be read (is 0016_library applied?)", { error: String(error) });
+      return fallback;
+    }
+  }
+
+  /** The team's saved replies and the agent's own, by title. Every role reads them. */
+  function listSavedReplies(input: { agentId: string }) {
+    return libraryRead<SavedReply[]>([], () => store.listSavedReplies(input.agentId));
+  }
+
+  /**
+   * Creates a saved reply, or changes the one `id` names. `personal`: only this agent sees it, and
+   * any agent may keep their own; the team's need "library". A personal reply is only ever changed
+   * by its owner. Shortcuts are unique among the replies an agent sees.
+   */
+  async function saveSavedReply(input: {
+    id?: string | null;
+    title: string;
+    body: string;
+    shortcut?: string | null;
+    personal?: boolean;
+    agentId: string;
+    context?: RequestContext | null;
+  }): Promise<SavedReply> {
+    const existing = input.id ? await store.getSavedReply(input.id) : null;
+    // Someone else's personal reply doesn't exist for this agent.
+    if (input.id && (!existing || (existing.ownerId && existing.ownerId !== input.agentId))) throw new SupportError("not_found", "That saved reply no longer exists.");
+    const personal = input.personal ?? Boolean(existing?.ownerId);
+    // The team's replies, and turning one into or out of the team's, need "library".
+    await authorize(input.agentId, personal && (!existing || existing.ownerId) ? null : "library", input.context);
+    const checked = checkSavedReply(input);
+    if ("error" in checked) throw new SupportError("invalid", checked.error);
+    const visible = await store.listSavedReplies(input.agentId);
+    if (!existing && visible.length >= LIBRARY_LIMITS.savedReplies) throw new SupportError("invalid", `You can keep up to ${LIBRARY_LIMITS.savedReplies} saved replies.`);
+    const clash = checked.reply.shortcut && visible.find((r) => r.shortcut === checked.reply.shortcut && r.id !== existing?.id);
+    if (clash) throw new SupportError("invalid", `"${clash.title}" already uses /${checked.reply.shortcut}.`);
+    const ownerId = personal ? input.agentId : null;
+    const at = now();
+    const saved = existing
+      ? await store.updateSavedReply(existing.id, { ...checked.reply, ownerId }, at)
+      : await store.insertSavedReply({ ...checked.reply, ownerId, createdBy: input.agentId }, at);
+    if (!saved) throw new SupportError("not_found", "That saved reply no longer exists.");
+    const summary = (r: Pick<SavedReply, "title" | "shortcut" | "ownerId">) => ({ title: r.title, shortcut: r.shortcut, personal: Boolean(r.ownerId) });
+    await record({
+      agentId: input.agentId,
+      action: existing ? "saved_reply.updated" : "saved_reply.created",
+      targetType: "saved_reply",
+      targetId: saved.id,
+      data: existing ? { ...changes(summary(existing), summary(saved)), ...(existing.body !== saved.body ? { body: { characters: saved.body.length } } : {}) } : summary(saved),
+      context: input.context,
+    });
+    return saved;
+  }
+
+  async function deleteSavedReply(input: { id: string; agentId: string; context?: RequestContext | null }) {
+    const existing = await store.getSavedReply(input.id);
+    if (!existing || (existing.ownerId && existing.ownerId !== input.agentId)) throw new SupportError("not_found", "That saved reply no longer exists.");
+    await authorize(input.agentId, existing.ownerId ? null : "library", input.context);
+    await store.deleteSavedReply(existing.id);
+    await record({ agentId: input.agentId, action: "saved_reply.deleted", targetType: "saved_reply", targetId: existing.id, data: { title: existing.title, personal: Boolean(existing.ownerId) }, context: input.context });
+  }
+
+  /** The team's macros, by name. Every role reads them; applying each action needs its own permission. */
+  function listMacros() {
+    return libraryRead<Macro[]>([], () => store.listMacros());
+  }
+
+  /** Creates a macro, or changes the one `id` names. Needs "library". See `checkMacro` for what's refused. */
+  async function saveMacro(input: { id?: string | null; name: string; actions: MacroAction[]; agentId: string; context?: RequestContext | null }): Promise<Macro> {
+    await authorize(input.agentId, "library", input.context);
+    const existing = input.id ? await store.getMacro(input.id) : null;
+    if (input.id && !existing) throw new SupportError("not_found", "That macro no longer exists.");
+    const checked = checkMacro(input, { fields: await store.listFields(), agentIds: [...(await agentsById()).keys()] });
+    if ("error" in checked) throw new SupportError("invalid", checked.error);
+    if (!existing && (await store.listMacros()).length >= LIBRARY_LIMITS.macros) throw new SupportError("invalid", `You can keep up to ${LIBRARY_LIMITS.macros} macros.`);
+    const at = now();
+    const saved = existing ? await store.updateMacro(existing.id, checked.macro, at) : await store.insertMacro({ ...checked.macro, createdBy: input.agentId }, at);
+    if (!saved) throw new SupportError("not_found", "That macro no longer exists.");
+    const types = (m: Pick<Macro, "actions">) => m.actions.map((a) => a.type).join(", ");
+    await record({
+      agentId: input.agentId,
+      action: existing ? "macro.updated" : "macro.created",
+      targetType: "macro",
+      targetId: saved.id,
+      data: existing ? changes({ name: existing.name, actions: types(existing) }, { name: saved.name, actions: types(saved) }) : { name: saved.name, actions: types(saved) },
+      context: input.context,
+    });
+    return saved;
+  }
+
+  async function deleteMacro(input: { id: string; agentId: string; context?: RequestContext | null }) {
+    await authorize(input.agentId, "library", input.context);
+    const existing = await store.getMacro(input.id);
+    if (!existing) throw new SupportError("not_found", "That macro no longer exists.");
+    await store.deleteMacro(existing.id);
+    await record({ agentId: input.agentId, action: "macro.deleted", targetType: "macro", targetId: existing.id, data: { name: existing.name }, context: input.context });
+  }
+
+  /** What each variable of a template stands for on this ticket, for `agentId`: see `templateValues`. */
+  async function variablesFor(ticket: Ticket, agentId: string, known?: { contact?: Contact | null; customer?: CustomerSummary | null; fields?: FieldView[] }) {
+    const contact = known?.contact !== undefined ? known.contact : await store.getContact(ticket.contactId);
+    const customer =
+      known?.customer !== undefined ? known.customer : ticket.customerId ? ((await directory.getCustomers([ticket.customerId]).catch(() => []))[0] ?? null) : null;
+    const agent = (await agentsById().catch(() => new Map<string, Agent>())).get(agentId) ?? null;
+    const fields = known?.fields ?? (await fieldViews(ticket));
+    return templateValues({ contact, customer, agent, ticket, fields });
+  }
+
+  /**
+   * Applies a macro to a ticket. Tags and fields change first, then the assignee and the status,
+   * then the note, each through its own method: every one needs its permission (checked before
+   * anything changes) and is recorded as usual. Reply text is never sent: with `fillReply` it comes
+   * back filled in for the reply box, and a status in the same macro comes back too, for the reply
+   * to be sent with, instead of being applied now. Without `fillReply` (bulk actions, your own API)
+   * reply text is left out.
+   */
+  async function applyMacro(input: { ticketId: string; macroId: string; agentId: string; fillReply?: boolean; context?: RequestContext | null }) {
+    const macro = await store.getMacro(input.macroId);
+    if (!macro) throw new SupportError("not_found", "That macro no longer exists.");
+    let ticket = await getTicketOrThrow(input.ticketId);
+    const of = <T extends MacroActionType>(type: T) => macro.actions.filter((a): a is Extract<MacroAction, { type: T }> => a.type === type);
+    const replyAction = of("reply")[0] ?? null;
+    const fillReply = Boolean(input.fillReply && replyAction && (await allowed(input.agentId, "reply")));
+    const statusAction = of("status")[0] ?? null;
+    const deferStatus = Boolean(fillReply && statusAction);
+    // Every permission first, so a macro is applied whole or refused.
+    const needs = new Set<SupportPermission>();
+    if (of("addTags").length || of("removeTags").length || of("setField").length) needs.add("tag");
+    if (of("assign").length) needs.add("assign");
+    if (statusAction && !deferStatus && statusAction.status !== ticket.status) needs.add(ticket.status === "spam" ? "spam" : "status");
+    if (of("note").length) needs.add("note");
+    if (!needs.size && !fillReply) await authorize(input.agentId, null, input.context);
+    for (const permission of needs) await authorize(input.agentId, permission, input.context);
+
+    const applied: MacroActionType[] = [];
+    const add = of("addTags").flatMap((a) => a.tags);
+    const remove = of("removeTags").flatMap((a) => a.tags);
+    if (add.length || remove.length) {
+      await setTags({ ticketId: ticket.id, add, remove, agentId: input.agentId, context: input.context });
+      if (add.length) applied.push("addTags");
+      if (remove.length) applied.push("removeTags");
+    }
+    for (const action of of("setField")) {
+      // A customer field on a ticket without a customer has nowhere to go: it's skipped.
+      const field = (await store.listFields()).find((f) => f.key === action.key);
+      if (!field || (field.appliesTo === "customer" && !ticket.customerId)) continue;
+      await setField({ ticketId: ticket.id, key: action.key, value: action.value, agentId: input.agentId, context: input.context });
+      if (!applied.includes("setField")) applied.push("setField");
+    }
+    const assignAction = of("assign")[0];
+    if (assignAction) {
+      const assigneeId = assignAction.assignee === "me" ? input.agentId : assignAction.assignee;
+      ticket = await assign({ ticketId: ticket.id, assigneeId, actorId: input.agentId, context: input.context });
+      applied.push("assign");
+    }
+    if (statusAction && !deferStatus) {
+      ticket = await setStatus({ ticketId: ticket.id, status: statusAction.status, actorId: input.agentId, context: input.context });
+      applied.push("status");
+    }
+    const needsValues = of("note").length > 0 || fillReply;
+    const values = needsValues ? await variablesFor(ticket, input.agentId) : {};
+    const note = of("note")[0];
+    if (note) {
+      await addNote({ ticketId: ticket.id, agentId: input.agentId, text: renderTemplate(note.text, values), context: input.context });
+      applied.push("note");
+    }
+    await record({
+      agentId: input.agentId,
+      action: "macro.applied",
+      targetType: "macro",
+      targetId: macro.id,
+      ticketId: ticket.id,
+      data: { name: macro.name, applied: applied.join(", "), reply: fillReply },
+      context: input.context,
+    });
+    return {
+      ticket,
+      /** The macro's reply text filled in for this ticket, for the reply box. Null without `fillReply`. */
+      reply: fillReply ? renderTemplate(replyAction!.text, values) : null,
+      /** The status to send that reply with, when the macro sets one. */
+      status: deferStatus ? statusAction!.status : null,
+      tags: await libraryRead<string[]>([], async () => (await store.getTicketTags([ticket.id])).get(ticket.id) ?? []),
+      applied,
+    };
+  }
+
+  /** The tags on the team's list and the tags in use, most used first, then the rest of the list by name. */
+  async function listTags(): Promise<TagSummary[]> {
+    return libraryRead<TagSummary[]>([], async () => {
+      const team = (await store.getTeamTags()) ?? [];
+      const used = await store.countTags(LIBRARY_LIMITS.teamTags);
+      const counted = new Map(used.map((row) => [row.tag, row.tickets]));
+      return [
+        ...used.map((row) => ({ tag: row.tag, team: team.includes(row.tag), tickets: row.tickets })),
+        ...team.filter((tag) => !counted.has(tag)).sort().map((tag) => ({ tag, team: true, tickets: 0 })),
+      ];
+    });
+  }
+
+  /** Replaces the team's tag list: the tags the picker suggests. Needs "library". Tags on tickets stay. */
+  async function updateTags(input: { tags: string[]; agentId: string; context?: RequestContext | null }) {
+    await authorize(input.agentId, "library", input.context);
+    const checked = normalizeTags(input.tags);
+    if ("error" in checked) throw new SupportError("invalid", checked.error);
+    if (checked.tags.length > LIBRARY_LIMITS.teamTags) throw new SupportError("invalid", `The tag list holds up to ${LIBRARY_LIMITS.teamTags} tags.`);
+    const before = (await store.getTeamTags()) ?? [];
+    await store.saveTeamTags(checked.tags, input.agentId, now());
+    await record({
+      agentId: input.agentId,
+      action: "settings.tags",
+      targetType: "setting",
+      targetId: "tags",
+      data: { added: checked.tags.filter((t) => !before.includes(t)), removed: before.filter((t) => !checked.tags.includes(t)) },
+      context: input.context,
+    });
+    return checked.tags;
+  }
+
+  /** Adds and removes a ticket's tags (normalized: lowercase, trimmed). Needs "tag". Returns its tags. */
+  async function setTags(input: { ticketId: string; add?: string[]; remove?: string[]; agentId: string; context?: RequestContext | null }) {
+    await authorize(input.agentId, "tag", input.context);
+    const ticket = await getTicketOrThrow(input.ticketId);
+    const add = normalizeTags(input.add ?? []);
+    if ("error" in add) throw new SupportError("invalid", add.error);
+    const remove = normalizeTags(input.remove ?? []);
+    if ("error" in remove) throw new SupportError("invalid", remove.error);
+    const current = (await store.getTicketTags([ticket.id])).get(ticket.id) ?? [];
+    const added = add.tags.filter((tag) => !current.includes(tag) && !remove.tags.includes(tag));
+    const removed = remove.tags.filter((tag) => current.includes(tag));
+    if (current.length - removed.length + added.length > LIBRARY_LIMITS.ticketTags) throw new SupportError("invalid", `A ticket can have up to ${LIBRARY_LIMITS.ticketTags} tags.`);
+    if (!added.length && !removed.length) return current;
+    await store.changeTicketTags(ticket.id, { add: added, remove: removed }, now());
+    await record({ agentId: input.agentId, action: "ticket.tagged", targetType: "ticket", targetId: ticket.id, ticketId: ticket.id, data: { added, removed }, context: input.context });
+    return [...current.filter((tag) => !removed.includes(tag)), ...added];
+  }
+
+  /** The team's custom fields, in order. */
+  function listFields() {
+    return libraryRead<FieldDefinition[]>([], () => store.listFields());
+  }
+
+  /**
+   * Creates a custom field, or changes the label, options and order of the one `key` names.
+   * Needs "library". A new field without `key` gets one from its label. A field's type and what it
+   * applies to never change: values already saved are in its format.
+   */
+  async function saveField(input: {
+    key?: string | null;
+    label: string;
+    type: FieldType;
+    appliesTo: FieldScope;
+    choices?: string[];
+    position?: number;
+    agentId: string;
+    context?: RequestContext | null;
+  }): Promise<FieldDefinition> {
+    await authorize(input.agentId, "library", input.context);
+    const fields = await store.listFields();
+    const existing = input.key ? fields.find((f) => f.key === input.key) : undefined;
+    let key = input.key?.trim() || fieldKeyFrom(input.label);
+    if (!input.key) for (let n = 2; fields.some((f) => f.key === key); n++) key = `${fieldKeyFrom(input.label).slice(0, LIBRARY_LIMITS.fieldKey - 4)}_${n}`;
+    const checked = checkFieldDefinition({ ...input, key });
+    if ("error" in checked) throw new SupportError("invalid", checked.error);
+    if (existing && (existing.type !== checked.field.type || existing.appliesTo !== checked.field.appliesTo)) {
+      throw new SupportError("invalid", "A field's type and what it applies to can't change. Create another field instead.");
+    }
+    if (!existing && fields.length >= LIBRARY_LIMITS.fields) throw new SupportError("invalid", `You can have up to ${LIBRARY_LIMITS.fields} fields.`);
+    const position = input.position ?? existing?.position ?? Math.max(-1, ...fields.map((f) => f.position)) + 1;
+    const saved = await store.saveField({ ...checked.field, position }, now());
+    const summary = (f: Pick<FieldDefinition, "label" | "type" | "appliesTo" | "choices">) => ({ label: f.label, type: f.type, appliesTo: f.appliesTo, choices: f.choices.join(", ") });
+    await record({
+      agentId: input.agentId,
+      action: existing ? "field.updated" : "field.created",
+      targetType: "field",
+      targetId: saved.key,
+      data: existing ? changes(summary(existing), summary(saved)) : summary(saved),
+      context: input.context,
+    });
+    return saved;
+  }
+
+  /** Deletes a custom field and every value saved for it. Needs "library". Macros that set it must be changed first. */
+  async function deleteField(input: { key: string; agentId: string; context?: RequestContext | null }) {
+    await authorize(input.agentId, "library", input.context);
+    const field = (await store.listFields()).find((f) => f.key === input.key);
+    if (!field) throw new SupportError("not_found", "That field no longer exists.");
+    const using = (await store.listMacros()).filter((m) => m.actions.some((a) => a.type === "setField" && a.key === field.key));
+    if (using.length) throw new SupportError("invalid", `${using.map((m) => `"${m.name}"`).join(", ")} ${using.length > 1 ? "set" : "sets"} this field. Change ${using.length > 1 ? "them" : "it"} first.`);
+    await store.deleteField(field.key);
+    await record({ agentId: input.agentId, action: "field.deleted", targetType: "field", targetId: field.key, data: { label: field.label }, context: input.context });
+  }
+
+  /**
+   * Sets a custom field on a ticket, or on its customer for a customer field (every ticket of the
+   * customer shows it). `value` null or "" clears it. Needs "tag". Returns the field with its value.
+   */
+  async function setField(input: { ticketId: string; key: string; value: string | number | null; agentId: string; context?: RequestContext | null }): Promise<FieldView> {
+    await authorize(input.agentId, "tag", input.context);
+    const ticket = await getTicketOrThrow(input.ticketId);
+    const field = (await store.listFields()).find((f) => f.key === input.key);
+    if (!field) throw new SupportError("not_found", "That field no longer exists.");
+    const checked = checkFieldValue(field, input.value);
+    if ("error" in checked) throw new SupportError("invalid", checked.error);
+    const subjectId = field.appliesTo === "ticket" ? ticket.id : ticket.customerId;
+    if (!subjectId) throw new SupportError("invalid", `${field.label} belongs to the customer. Link this ticket to a customer first.`);
+    const before = (await store.getFieldValues(field.appliesTo, [subjectId])).find((v) => v.key === field.key)?.value ?? null;
+    const view = { key: field.key, label: field.label, type: field.type, appliesTo: field.appliesTo, choices: field.choices, value: checked.value };
+    if (before === checked.value) return view;
+    await store.setFieldValue({ subjectType: field.appliesTo, subjectId, key: field.key, value: checked.value, by: input.agentId, at: now() });
+    await record({
+      agentId: input.agentId,
+      action: field.appliesTo === "ticket" ? "ticket.field_set" : "customer.field_set",
+      targetType: field.appliesTo === "ticket" ? "ticket" : "customer",
+      targetId: subjectId,
+      ticketId: ticket.id,
+      data: { [field.key]: { from: before, to: checked.value } },
+      context: input.context,
+    });
+    return view;
+  }
+
+  /** Every field with the ticket's value, or its customer's for a customer field. */
+  async function fieldViews(ticket: Ticket): Promise<FieldView[]> {
+    return libraryRead<FieldView[]>([], async () => {
+      const fields = await store.listFields();
+      if (!fields.length) return [];
+      const own = await store.getFieldValues("ticket", [ticket.id]);
+      const customer = ticket.customerId && fields.some((f) => f.appliesTo === "customer") ? await store.getFieldValues("customer", [ticket.customerId]) : [];
+      return fields.map((f) => ({
+        key: f.key,
+        label: f.label,
+        type: f.type,
+        appliesTo: f.appliesTo,
+        choices: f.choices,
+        value: (f.appliesTo === "ticket" ? own : customer).find((v) => v.key === f.key)?.value ?? null,
+      }));
+    });
+  }
+
+  /** Insights' tags and choice fields: tickets opened in the period, and the period before for tags. */
+  async function libraryTotals(from: Date, to: Date, previousFrom: Date) {
+    return libraryRead({ tags: [] as { tag: string; tickets: number; before: number }[], fields: [] as { key: string; label: string; appliesTo: FieldScope; values: { value: string; tickets: number }[] }[] }, async () => {
+      const choiceFields = (await store.listFields()).filter((f) => f.type === "choice");
+      const current = await store.libraryCounts({ from, to }, choiceFields);
+      const previous = current.tags.length ? await store.libraryCounts({ from: previousFrom, to: from }, []) : { tags: [] };
+      const before = new Map(previous.tags.map((row) => [row.tag, row.tickets]));
+      return {
+        tags: current.tags.map((row) => ({ ...row, before: before.get(row.tag) ?? 0 })),
+        fields: choiceFields
+          .map((f) => ({
+            key: f.key,
+            label: f.label,
+            appliesTo: f.appliesTo,
+            // In the field's own order, with the values no longer among its options after them.
+            values: current.fields
+              .filter((row) => row.key === f.key)
+              .sort((a, b) => (f.choices.indexOf(a.value) + 1 || 999) - (f.choices.indexOf(b.value) + 1 || 999) || b.tickets - a.tickets)
+              .map(({ value, tickets }) => ({ value, tickets })),
+          }))
+          .filter((f) => f.values.length > 0),
+      };
+    });
+  }
+
   // -------------------------------------------------------------- audit log
 
   type AuditFilters = {
@@ -4048,6 +4463,20 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
     updateBusinessHours,
     getSlaSettings,
     updateSlaSettings,
+    listSavedReplies,
+    saveSavedReply,
+    deleteSavedReply,
+    listMacros,
+    saveMacro,
+    deleteMacro,
+    applyMacro,
+    listTags,
+    updateTags,
+    setTags,
+    listFields,
+    saveField,
+    deleteField,
+    setField,
     startTicket,
     listChannels,
     listContacts,

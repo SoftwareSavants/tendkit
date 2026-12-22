@@ -40,7 +40,11 @@
       "customer": "Customer: {value}",
       "opened": "Opened {from} to {to}",
       "openedSince": "Opened since {from}",
-      "clear": "Clear filters"
+      "clear": "Clear filters",
+      "tag": "Tag: {value}",
+      "field": "{field}: {value}",
+      "label": "Filter",
+      "tags": "Tags"
     },
     "newTicket": "New ticket",
     "scheduled": "Scheduled {when}",
@@ -64,7 +68,8 @@
       "solve": "Solve",
       "spam": "Spam",
       "clear": "Clear selection",
-      "failed": "Some tickets couldn't be changed ({count}). They're still selected."
+      "failed": "Some tickets couldn't be changed ({count}). They're still selected.",
+      "macro": "Macro"
     }
   },
   "ticket": {
@@ -140,7 +145,9 @@
       "no_channel": "This ticket's channel is no longer set up, so replies can't be sent.",
       "no_recipient": "There's no address to reply to on this channel."
     },
-    "replyPlaceholderAnswers": "Write a reply, or type / for an approved answer…"
+    "replyPlaceholderAnswers": "Write a reply, or type / for an approved answer…",
+    "replyPlaceholderSaved": "Write a reply, or type / for a saved reply…",
+    "replyPlaceholderBoth": "Write a reply, or type / for a saved reply or approved answer…"
   },
   "sendLater": {
     "label": "Send later",
@@ -800,6 +807,14 @@
       "escalated": "Handed to the team",
       "helpful": "Marked helpful",
       "helpfulOf": "Of {count} rated"
+    },
+    "tags": {
+      "heading": "Tags",
+      "help": "Tickets opened in the period with each tag, against the period before."
+    },
+    "fields": {
+      "help": "Tickets opened in the period, by this field's value.",
+      "customerHelp": "Tickets opened in the period, by their customer's value."
     }
   },
   "newTicket": {
@@ -885,6 +900,10 @@
       "outreach": "Outreach",
       "action": "Actions",
       "answer": "Approved answers",
+      "macro": "Macros",
+      "saved_reply": "Saved replies",
+      "field": "Custom fields",
+      "customer": "Customer fields",
       "access": "Access refused",
       "audit": "Audit log exports"
     },
@@ -898,7 +917,9 @@
         "customer_linked": "Linked a customer",
         "contact_changed": "Changed a ticket's contact",
         "started": "Wrote to a customer first",
-        "follow_ups_changed": "Changed a ticket's follow-ups"
+        "follow_ups_changed": "Changed a ticket's follow-ups",
+        "tagged": "Changed a ticket's tags",
+        "field_set": "Set a ticket's field"
       },
       "message": {
         "retried": "Retried a message"
@@ -968,7 +989,8 @@
         "follow_ups": "Changed follow-up settings",
         "business_hours": "Changed business hours",
         "sla": "Changed SLA targets",
-        "audit": "Changed audit log settings"
+        "audit": "Changed audit log settings",
+        "tags": "Changed the tag list"
       },
       "access": {
         "refused": "Signed in, not on the team",
@@ -976,6 +998,25 @@
       },
       "audit": {
         "exported": "Exported the audit log"
+      },
+      "customer": {
+        "field_set": "Set a customer's field"
+      },
+      "macro": {
+        "applied": "Applied a macro",
+        "created": "Created a macro",
+        "updated": "Edited a macro",
+        "deleted": "Deleted a macro"
+      },
+      "saved_reply": {
+        "created": "Saved a reply",
+        "updated": "Edited a saved reply",
+        "deleted": "Deleted a saved reply"
+      },
+      "field": {
+        "created": "Created a field",
+        "updated": "Edited a field",
+        "deleted": "Deleted a field"
       }
     },
     "settings": {
@@ -1038,10 +1079,134 @@
       "open": "Reopen",
       "waiting": "Set to waiting on customer",
       "solved": "Mark solved"
-    }
+    },
+    "macros": "Macros",
+    "macroPlaceholder": "Apply a macro…",
+    "applyMacro": "Apply a macro…"
   },
   "workspace": {
     "emptyTitle": "No ticket open",
     "emptyBody": "Pick one from the list, or use the keyboard."
+  },
+  "library": {
+    "save": "Save",
+    "delete": "Delete",
+    "edit": "Edit {name}",
+    "deleteNamed": "Delete {name}",
+    "optional": "Optional",
+    "variables": "Insert a variable. Ones with nothing to fill them are left out; unknown ones stay for you to see.",
+    "picker": {
+      "label": "Saved replies and approved answers",
+      "saved": "Saved replies",
+      "answers": "Approved answers",
+      "noMatch": "Nothing matches. Keep typing, or press Esc."
+    },
+    "replies": {
+      "heading": "Saved replies",
+      "help": "Replies your team writes once and inserts with / in the reply box, filled in for each ticket.",
+      "new": "New saved reply",
+      "editTitle": "Edit saved reply",
+      "dialogHelp": "Type / in the reply box, then the title or the shortcut, to insert it.",
+      "title": "Title",
+      "titlePlaceholder": "Payout timing",
+      "shortcut": "Shortcut",
+      "body": "Reply",
+      "bodyPlaceholder": "Hi {customer.firstName}, payouts reach your bank within 2 business days.",
+      "personal": "Personal",
+      "personalLabel": "Only for me",
+      "personalHelp": "Off: everyone on the team can use it.",
+      "onlyYou": "Only you see the replies you save here. Ask an admin to add one for the team.",
+      "empty": "No saved replies yet."
+    },
+    "macros": {
+      "heading": "Macros",
+      "help": "One click to reply, tag, set fields, assign and change the status. Reply text fills the reply box for you to read before sending.",
+      "new": "New macro",
+      "editTitle": "Edit macro",
+      "dialogHelp": "Apply it from the reply box, the command menu, or to several tickets at once. Bulk actions leave out the reply text.",
+      "name": "Name",
+      "namePlaceholder": "Refund on its way",
+      "addAction": "Add action",
+      "removeAction": "Remove {action}",
+      "order": "Tags and fields change first, then the assignee and status, then the note.",
+      "apply": "Apply a macro",
+      "sendsAs": "Sends as {status}, from the macro.",
+      "keepStatus": "Send as usual",
+      "empty": "No macros yet.",
+      "replyPlaceholder": "Hi {customer.firstName}, your refund is on its way.",
+      "notePlaceholder": "Refund started.",
+      "tagsPlaceholder": "refund, billing",
+      "field": "Field",
+      "value": "Value",
+      "clear": "Clear the value",
+      "assignMe": "Whoever applies it",
+      "unassign": "Nobody (unassign)",
+      "statusHelp": "With reply text, the reply is sent with this status.",
+      "actions": {
+        "reply": "Insert reply text",
+        "note": "Add a note",
+        "addTags": "Add tags",
+        "removeTags": "Remove tags",
+        "setField": "Set a field",
+        "assign": "Assign",
+        "status": "Set the status"
+      },
+      "summary": {
+        "reply": "Reply",
+        "note": "Note",
+        "addTags": "Add {tags}",
+        "removeTags": "Remove {tags}",
+        "setField": "{field}: {value}",
+        "clearField": "Clear {field}",
+        "assignMe": "Assign to whoever applies it",
+        "unassign": "Unassign",
+        "assign": "Assign to {name}"
+      }
+    },
+    "fields": {
+      "heading": "Fields",
+      "settingsHeading": "Custom fields",
+      "help": "What your team records on tickets and customers. Filter the inbox by them, see them in Insights and use them in replies as {field.key}.",
+      "new": "New field",
+      "editTitle": "Edit field",
+      "dialogHelp": "Its type and what it applies to can't change later.",
+      "fixed": "You can rename it and change its options. Its type and what it applies to stay as they are.",
+      "label": "Name",
+      "labelPlaceholder": "Plan",
+      "type": "Type",
+      "appliesTo": "Applies to",
+      "customerHelp": "One value per customer, shown on each of their tickets.",
+      "choices": "Options",
+      "choicesPlaceholder": "Starter\nPro\nEnterprise",
+      "choicesHelp": "One per line, in the order they show.",
+      "types": {
+        "text": "Text",
+        "choice": "Choice",
+        "number": "Number",
+        "date": "Date"
+      },
+      "scopes": {
+        "ticket": "Tickets",
+        "customer": "Customers"
+      },
+      "empty": "None",
+      "edit": "Change {field}",
+      "emptyList": "No custom fields yet."
+    },
+    "tags": {
+      "heading": "Tags",
+      "settingsHeading": "Tags",
+      "help": "The tags the tag picker suggests. Agents can still add any tag to a ticket.",
+      "label": "Tags: {tags}",
+      "add": "Add tag",
+      "remove": "Remove {tag}",
+      "placeholder": "refund, vip",
+      "addToList": "Add to the list",
+      "addNamed": "Add {tag} to the list",
+      "removeFromList": "Remove {tag} from the list",
+      "emptyList": "The list is empty: the picker suggests the tags in use.",
+      "inUse": "In use, not on the list",
+      "tickets": "{count} tickets"
+    }
   }
 }

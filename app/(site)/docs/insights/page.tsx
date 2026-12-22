@@ -103,6 +103,11 @@ export default function Insights() {
           replies and resolutions that met their targets, counted in business hours, against the period before.
         </li>
         <li>
+          <strong>Tags and fields.</strong> The tags most used on the period&apos;s tickets against the period before, and
+          each <Link href="/docs/library#fields">choice field</Link> broken down by value, each row opening those tickets.
+          Shown once you use them.
+        </li>
+        <li>
           <strong>Volume.</strong> Tickets opened and solved per day and the backlog at the end of each day, for every
           channel or one. From 60 days up, the charts show a week per bar.
         </li>

@@ -85,6 +85,10 @@ export type SupportStats = {
   late: (TicketRef & { waitedMs: number; answered: boolean })[];
   /** SLA targets of the tickets opened in the period, met and missed. Null when SLAs are off. */
   sla: SlaTotals | null;
+  /** The 20 tags most on the period's tickets (not spam), with the period before. Empty without tags. */
+  tags: { tag: string; tickets: number; before: number }[];
+  /** For each choice field with a value on the period's tickets: how many tickets had each value (a customer field: their customer's). */
+  fields: { key: string; label: string; appliesTo: "ticket" | "customer"; values: { value: string; tickets: number }[] }[];
 };
 
 /**

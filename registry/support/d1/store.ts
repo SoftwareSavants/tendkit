@@ -16,10 +16,16 @@ import {
   supportReads,
   supportScheduledReplies,
   supportSettings,
+  supportFieldValues,
+  supportFields,
+  supportMacros,
+  supportSavedReplies,
   supportSla,
+  supportTicketTags,
   supportTickets,
 } from "./schema";
 import { periodBreakdown, periodTotals, slaCounts } from "./stats";
+import type { FieldDefinition, FieldScope, FieldType, Macro, SavedReply } from "../library";
 import { clocksFromJson, clocksToJson, slaSettingsFromJson, type SlaState } from "../sla";
 
 // Any Drizzle SQLite database that runs queries asynchronously: D1, libSQL, a proxy.
@@ -757,6 +763,168 @@ function buildStore(db: Db, created: Created | null): SupportStore {
     async recheckSla(now) {
       await db.update(supportSla).set({ checkAt: now }).where(inArray(supportSla.status, ["open", "waiting"]));
     },
+
+    async listSavedReplies(ownerId) {
+      const rows = await db
+        .select()
+        .from(supportSavedReplies)
+        .where(or(isNull(supportSavedReplies.ownerId), eq(supportSavedReplies.ownerId, ownerId)))
+        .orderBy(asc(supportSavedReplies.title), asc(supportSavedReplies.id));
+      return rows as SavedReply[];
+    },
+
+    async getSavedReply(id) {
+      const [row] = await db.select().from(supportSavedReplies).where(eq(supportSavedReplies.id, id)).limit(1);
+      return (row as SavedReply | undefined) ?? null;
+    },
+
+    async insertSavedReply(input, at) {
+      const [row] = await db.insert(supportSavedReplies).values({ ...input, createdAt: at, updatedAt: at }).returning();
+      return row as SavedReply;
+    },
+
+    async updateSavedReply(id, patch, at) {
+      const [row] = await db.update(supportSavedReplies).set({ ...patch, updatedAt: at }).where(eq(supportSavedReplies.id, id)).returning();
+      return (row as SavedReply | undefined) ?? null;
+    },
+
+    async deleteSavedReply(id) {
+      const rows = await db.delete(supportSavedReplies).where(eq(supportSavedReplies.id, id)).returning({ id: supportSavedReplies.id });
+      return rows.length > 0;
+    },
+
+    async listMacros() {
+      const rows = await db.select().from(supportMacros).orderBy(asc(supportMacros.name), asc(supportMacros.id));
+      return rows as Macro[];
+    },
+
+    async getMacro(id) {
+      const [row] = await db.select().from(supportMacros).where(eq(supportMacros.id, id)).limit(1);
+      return (row as Macro | undefined) ?? null;
+    },
+
+    async insertMacro(input, at) {
+      const [row] = await db.insert(supportMacros).values({ ...input, createdAt: at, updatedAt: at }).returning();
+      return row as Macro;
+    },
+
+    async updateMacro(id, patch, at) {
+      const [row] = await db.update(supportMacros).set({ ...patch, updatedAt: at }).where(eq(supportMacros.id, id)).returning();
+      return (row as Macro | undefined) ?? null;
+    },
+
+    async deleteMacro(id) {
+      const rows = await db.delete(supportMacros).where(eq(supportMacros.id, id)).returning({ id: supportMacros.id });
+      return rows.length > 0;
+    },
+
+    async getTeamTags() {
+      const [row] = await db.select({ tags: supportSettings.tags }).from(supportSettings).where(eq(supportSettings.id, "default")).limit(1);
+      return row?.tags ?? null;
+    },
+
+    async saveTeamTags(tags, by, at) {
+      await db
+        .insert(supportSettings)
+        .values({ id: "default", tags, updatedBy: by, updatedAt: at })
+        .onConflictDoUpdate({ target: supportSettings.id, set: { tags, updatedBy: by, updatedAt: at } });
+    },
+
+    async getTicketTags(ticketIds) {
+      const byTicket = new Map<string, string[]>();
+      if (!ticketIds.length) return byTicket;
+      const rows = await db
+        .select({ ticketId: supportTicketTags.ticketId, tag: supportTicketTags.tag })
+        .from(supportTicketTags)
+        .where(inArray(supportTicketTags.ticketId, ticketIds))
+        .orderBy(asc(supportTicketTags.createdAt), asc(supportTicketTags.tag));
+      for (const row of rows) byTicket.set(row.ticketId, [...(byTicket.get(row.ticketId) ?? []), row.tag]);
+      return byTicket;
+    },
+
+    async changeTicketTags(ticketId, { add, remove }, at) {
+      if (remove.length) await db.delete(supportTicketTags).where(and(eq(supportTicketTags.ticketId, ticketId), inArray(supportTicketTags.tag, remove)));
+      if (add.length) await db.insert(supportTicketTags).values(add.map((tag) => ({ ticketId, tag, createdAt: at }))).onConflictDoNothing();
+    },
+
+    async countTags(limit) {
+      const rows = await db
+        .select({ tag: supportTicketTags.tag, tickets: count() })
+        .from(supportTicketTags)
+        .innerJoin(supportTickets, eq(supportTickets.id, supportTicketTags.ticketId))
+        .where(ne(supportTickets.status, "spam"))
+        .groupBy(supportTicketTags.tag)
+        .orderBy(desc(count()), asc(supportTicketTags.tag))
+        .limit(limit);
+      return rows.map((row) => ({ tag: row.tag, tickets: Number(row.tickets) }));
+    },
+
+    async listFields() {
+      const rows = await db.select().from(supportFields).orderBy(asc(supportFields.position), asc(supportFields.key));
+      return rows.map(toField);
+    },
+
+    async saveField(field, at) {
+      const [row] = await db
+        .insert(supportFields)
+        .values({ ...field, createdAt: at, updatedAt: at })
+        .onConflictDoUpdate({ target: supportFields.key, set: { label: field.label, choices: field.choices, position: field.position, updatedAt: at } })
+        .returning();
+      return toField(row!);
+    },
+
+    async deleteField(key) {
+      await db.delete(supportFieldValues).where(eq(supportFieldValues.key, key));
+      const rows = await db.delete(supportFields).where(eq(supportFields.key, key)).returning({ key: supportFields.key });
+      return rows.length > 0;
+    },
+
+    async getFieldValues(subjectType, subjectIds) {
+      if (!subjectIds.length) return [];
+      const rows = await db
+        .select()
+        .from(supportFieldValues)
+        .where(and(eq(supportFieldValues.subjectType, subjectType), inArray(supportFieldValues.subjectId, subjectIds)));
+      return rows.map((row) => ({ ...row, subjectType: row.subjectType as FieldScope }));
+    },
+
+    async setFieldValue({ subjectType, subjectId, key, value, by, at }) {
+      const where = and(eq(supportFieldValues.subjectType, subjectType), eq(supportFieldValues.subjectId, subjectId), eq(supportFieldValues.key, key));
+      if (value === null) {
+        await db.delete(supportFieldValues).where(where);
+        return;
+      }
+      await db
+        .insert(supportFieldValues)
+        .values({ subjectType, subjectId, key, value, updatedBy: by, updatedAt: at })
+        .onConflictDoUpdate({ target: [supportFieldValues.subjectType, supportFieldValues.subjectId, supportFieldValues.key], set: { value, updatedBy: by, updatedAt: at } });
+    },
+
+    async libraryCounts(range, fields) {
+      const opened = and(gte(supportTickets.createdAt, range.from), lt(supportTickets.createdAt, range.to), ne(supportTickets.status, "spam"));
+      const tags = await db
+        .select({ tag: supportTicketTags.tag, tickets: count() })
+        .from(supportTicketTags)
+        .innerJoin(supportTickets, eq(supportTickets.id, supportTicketTags.ticketId))
+        .where(opened)
+        .groupBy(supportTicketTags.tag)
+        .orderBy(desc(count()), asc(supportTicketTags.tag))
+        .limit(20);
+      const counted: { key: string; value: string; tickets: number }[] = [];
+      for (const scope of ["ticket", "customer"] as const) {
+        const keys = fields.filter((f) => f.appliesTo === scope).map((f) => f.key);
+        if (!keys.length) continue;
+        const v = supportFieldValues;
+        const rows = await db
+          .select({ key: v.key, value: v.value, tickets: count() })
+          .from(supportTickets)
+          .innerJoin(v, and(eq(v.subjectType, scope), eq(v.subjectId, scope === "ticket" ? supportTickets.id : supportTickets.customerId), inArray(v.key, keys)))
+          .where(opened)
+          .groupBy(v.key, v.value);
+        counted.push(...rows.map((row) => ({ key: row.key, value: row.value, tickets: Number(row.tickets) })));
+      }
+      return { tags: tags.map((row) => ({ tag: row.tag, tickets: Number(row.tickets) })), fields: counted };
+    },
   };
   return store;
 }
@@ -784,6 +952,10 @@ function toAuditEntry(row: typeof supportAudit.$inferSelect): AuditEntry {
     targetType: row.targetType as AuditTargetType | null,
     data: row.data ?? {},
   };
+}
+
+function toField(row: typeof supportFields.$inferSelect): FieldDefinition {
+  return { ...row, type: row.type as FieldType, appliesTo: row.appliesTo as FieldScope, choices: row.choices ?? [] };
 }
 
 function toSlaState(row: typeof supportSla.$inferSelect): SlaState {
@@ -825,6 +997,17 @@ function ticketFilters(query: Parameters<SupportStore["listTickets"]>[0]): (SQL 
     filters.push(
       exists(
         sql`(select 1 from support_ticket_insights where support_ticket_insights.ticket_id = ${supportTickets.id} and support_ticket_insights.topic = ${query.topic})`
+      )
+    );
+  }
+  if (query.tag) {
+    filters.push(exists(sql`(select 1 from ${supportTicketTags} where ${supportTicketTags.ticketId} = ${supportTickets.id} and ${supportTicketTags.tag} = ${query.tag})`));
+  }
+  if (query.field) {
+    const subject = query.field.appliesTo === "ticket" ? supportTickets.id : supportTickets.customerId;
+    filters.push(
+      exists(
+        sql`(select 1 from ${supportFieldValues} where ${supportFieldValues.subjectType} = ${query.field.appliesTo} and ${supportFieldValues.subjectId} = ${subject} and ${supportFieldValues.key} = ${query.field.key} and ${supportFieldValues.value} = ${query.field.value})`
       )
     );
   }

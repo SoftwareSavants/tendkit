@@ -114,6 +114,8 @@ export type TicketListItem = {
   followUpAt?: DateLike | null;
   /** Its SLA target the list shows: the running one due soonest, or a missed one. */
   sla?: SlaClock | null;
+  /** Its tags. */
+  tags?: string[];
 };
 
 /** A reply waiting to go out at `sendAt` (`support.scheduleReply`). It goes as its author's, whoever edits or sends it. */
@@ -244,6 +246,12 @@ export type TicketDetail = {
   sla?: TicketSla | null;
   /** With business hours, when they next open (null while open): "Send at the next opening". */
   nextOpeningAt?: DateLike | null;
+  /** Its tags. */
+  tags?: string[];
+  /** Every custom field, with this ticket's value (its customer's for a customer field). */
+  fields?: FieldView[];
+  /** What each template variable stands for on this ticket, for the viewer: saved replies are filled in from it. */
+  variables?: Record<string, string>;
 };
 
 export type ListQuery = {
@@ -263,6 +271,9 @@ export type ListQuery = {
   createdTo?: Date;
   /** Sent for open tickets when `ai` is set: most urgent first, then longest waiting. */
   sort?: "priority";
+  /** Only tickets with this tag, or whose custom field has this value. */
+  tag?: string;
+  field?: { key: string; value: string };
   page: number;
   pageSize: number;
 };
@@ -350,7 +361,46 @@ export type SupportStats = {
   late: (TicketRef & { waitedMs: number; answered: boolean })[];
   /** Met and missed SLA targets of the period's tickets, and the period before. Null or absent while SLAs are off. */
   sla?: { current: SlaCounts; previous: SlaCounts } | null;
+  /** The tags most on the period's tickets, with the period before. */
+  tags?: { tag: string; tickets: number; before: number }[];
+  /** For each choice field: how many of the period's tickets had each value. */
+  fields?: { key: string; label: string; appliesTo: FieldScope; values: { value: string; tickets: number }[] }[];
 };
+
+/** Text an agent inserts into the reply box, with variables such as {customer.firstName}. `ownerId` null: the team's. */
+export type SavedReply = {
+  id: string;
+  title: string;
+  body: string;
+  /** Typed after "/" to find it at once. */
+  shortcut: string | null;
+  ownerId: string | null;
+  updatedAt: DateLike;
+};
+
+/** One step of a macro. "reply" fills the reply box; "assign": "me", an agent's id, or null to unassign. */
+export type MacroAction =
+  | { type: "reply"; text: string }
+  | { type: "note"; text: string }
+  | { type: "addTags"; tags: string[] }
+  | { type: "removeTags"; tags: string[] }
+  | { type: "setField"; key: string; value: string | null }
+  | { type: "assign"; assignee: string | null }
+  | { type: "status"; status: "open" | "waiting" | "solved" };
+
+export type Macro = { id: string; name: string; actions: MacroAction[]; updatedAt: DateLike };
+
+/** What `applyMacro` did: reply text for the reply box (with `fillReply`), and the status to send it with. */
+export type MacroResult = { reply: string | null; status: "open" | "waiting" | "solved" | null; tags: string[]; applied: MacroAction["type"][] };
+
+export type FieldType = "text" | "choice" | "number" | "date";
+export type FieldScope = "ticket" | "customer";
+/** A custom field. `key` and `type` never change once created. */
+export type FieldDefinition = { key: string; label: string; type: FieldType; appliesTo: FieldScope; choices: string[]; position: number };
+/** A field with a ticket's value: numbers as written, dates as YYYY-MM-DD. */
+export type FieldView = Pick<FieldDefinition, "key" | "label" | "type" | "appliesTo" | "choices"> & { value: string | null };
+/** A tag on the team's list, in use, or both. */
+export type TagSummary = { tag: string; team: boolean; tickets: number };
 
 /** Many different customers raising one topic in a short window: a likely incident. */
 export type Spike = {
@@ -723,7 +773,9 @@ export type SupportPermission =
   | "autopilot"
   | "broadcast"
   | "delete"
-  | "audit";
+  | "audit"
+  | "tag"
+  | "library";
 
 /** The signed-in agent, as `agent/session` returns it. */
 export type SupportSession = { id: string; ai: boolean; role: SupportRole; permissions: SupportPermission[] };
@@ -830,6 +882,32 @@ export interface SupportClient {
   updateBusinessHours?(input: Partial<BusinessHours>): Promise<BusinessHours>;
   getSlaSettings?(): Promise<SlaSettings>;
   updateSlaSettings?(input: Partial<Omit<SlaSettings, "since">>): Promise<SlaSettings>;
+  /*
+   * Saved replies, macros, tags and custom fields. Each calls the `support` method of the same
+   * name with your signed-in agent's id as `agentId` on the server. With `listSavedReplies`, "/" in
+   * the reply box offers them; with `listMacros` and `applyMacro`, the reply box, the command menu
+   * and the bulk bar offer macros; with `setTags` and `setField`, the ticket shows its tags and
+   * fields. The team's library needs "library" to change; anyone keeps personal saved replies.
+   */
+  listSavedReplies?(): Promise<SavedReply[]>;
+  /** `personal`: only the signed-in agent sees it. */
+  saveSavedReply?(input: { id?: string | null; title: string; body: string; shortcut?: string | null; personal?: boolean }): Promise<SavedReply>;
+  deleteSavedReply?(input: { id: string }): Promise<unknown>;
+  listMacros?(): Promise<Macro[]>;
+  saveMacro?(input: { id?: string | null; name: string; actions: MacroAction[] }): Promise<Macro>;
+  deleteMacro?(input: { id: string }): Promise<unknown>;
+  /** `fillReply`: the reply box will take the macro's reply text, and the status to send it with. */
+  applyMacro?(input: { ticketId: string; macroId: string; fillReply?: boolean }): Promise<MacroResult>;
+  listTags?(): Promise<TagSummary[]>;
+  /** Replaces the team's tag list, which the tag picker suggests. */
+  updateTags?(input: { tags: string[] }): Promise<{ tags: string[] }>;
+  setTags?(input: { ticketId: string; add?: string[]; remove?: string[] }): Promise<{ tags: string[] }>;
+  listFields?(): Promise<FieldDefinition[]>;
+  /** Creates a field, or with `key` changes its label, options and order. */
+  saveField?(input: { key?: string | null; label: string; type: FieldType; appliesTo: FieldScope; choices?: string[]; position?: number }): Promise<FieldDefinition>;
+  deleteField?(input: { key: string }): Promise<unknown>;
+  /** `value` null clears it. A customer field is set on the ticket's customer. */
+  setField?(input: { ticketId: string; key: string; value: string | null }): Promise<FieldView>;
   /** `support.stats`: the numbers behind `SupportInsights`. Leave it off if you don't mount that screen. */
   stats?(input: { from: Date; to: Date; responseTargetMinutes: number }): Promise<SupportStats>;
   /*

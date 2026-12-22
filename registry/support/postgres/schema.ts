@@ -14,6 +14,7 @@ import type { FollowUpSettings } from "../follow-ups";
 import type { AuditSettings } from "../audit";
 import type { BusinessHours } from "../hours";
 import type { SlaClocksJson, SlaSettings } from "../sla";
+import type { MacroAction } from "../library";
 
 /*
  * Support tables. Ids that point into your product (customer, user, agent) are text so this
@@ -258,6 +259,8 @@ export const supportSettings = pgTable("support_settings", {
   audit: jsonb("audit").$type<AuditSettings | null>(),
   hours: jsonb("hours").$type<BusinessHours | null>(),
   sla: jsonb("sla").$type<SlaSettings | null>(),
+  /** The team's tag list, which the tag picker suggests (`0016_library.sql`). */
+  tags: jsonb("tags").$type<string[] | null>(),
   updatedBy: text("updated_by"),
   updatedAt: updatedAt(),
 });
@@ -347,6 +350,80 @@ export const supportSla = pgTable(
   (t) => [index("support_sla_check_idx").on(t.checkAt)]
 );
 
+/* Saved replies, macros, tags and custom fields (`library.ts`, `0016_library.sql`). */
+
+/** Text an agent inserts into the reply box. `owner_id` null: the team's; set: one agent's own. */
+export const supportSavedReplies = pgTable(
+  "support_saved_replies",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    shortcut: text("shortcut"),
+    ownerId: text("owner_id"),
+    createdBy: text("created_by"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("support_saved_replies_owner_idx").on(t.ownerId)]
+);
+
+/** A named list of actions (`MacroAction`) applied to a ticket in one go. */
+export const supportMacros = pgTable("support_macros", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  actions: jsonb("actions").$type<MacroAction[]>().notNull(),
+  createdBy: text("created_by"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** A ticket's tags, lowercase and trimmed. */
+export const supportTicketTags = pgTable(
+  "support_ticket_tags",
+  {
+    ticketId: uuid("ticket_id")
+      .notNull()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    tag: text("tag").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.ticketId, t.tag] }), index("support_ticket_tags_tag_idx").on(t.tag)]
+);
+
+/** The team's custom fields. `key` never changes, nor `type`. */
+export const supportFields = pgTable("support_fields", {
+  key: text("key").primaryKey(),
+  label: text("label").notNull(),
+  /** text | choice | number | date */
+  type: text("type").notNull(),
+  /** ticket | customer */
+  appliesTo: text("applies_to").notNull(),
+  choices: jsonb("choices").$type<string[]>().notNull().default([]),
+  position: integer("position").notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/**
+ * Custom field values: a ticket's (`subject_type` "ticket", its id as text) or a customer's
+ * ("customer", your customer id). Stored as text: numbers as written, dates as YYYY-MM-DD.
+ */
+export const supportFieldValues = pgTable(
+  "support_field_values",
+  {
+    subjectType: text("subject_type").notNull(),
+    subjectId: text("subject_id").notNull(),
+    key: text("key")
+      .notNull()
+      .references(() => supportFields.key, { onDelete: "cascade" }),
+    value: text("value").notNull(),
+    updatedBy: text("updated_by"),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.subjectType, t.subjectId, t.key] }), index("support_field_values_value_idx").on(t.key, t.value)]
+);
+
 export const supportSchema = {
   supportContacts,
   supportContactIdentities,
@@ -362,4 +439,9 @@ export const supportSchema = {
   supportFollowUps,
   supportAudit,
   supportSla,
+  supportSavedReplies,
+  supportMacros,
+  supportTicketTags,
+  supportFields,
+  supportFieldValues,
 };

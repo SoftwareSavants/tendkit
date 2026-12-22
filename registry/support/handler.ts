@@ -29,6 +29,7 @@
 import { FOLLOW_UP_MAX_DAYS, FOLLOW_UP_MAX_STEPS, FOLLOW_UP_MAX_TEXT, FOLLOW_UP_MAX_TRANSLATIONS } from "./follow-ups";
 import { HOURS_MAX_HOLIDAYS, HOURS_MAX_RANGES } from "./hours";
 import { SLA_MAX_MINUTES, SLA_MAX_NAME, SLA_MAX_RULES } from "./sla";
+import { LIBRARY_LIMITS, type MacroAction } from "./library";
 import { SupportError, type Support } from "./service";
 import type { RequestContext } from "./audit";
 import type { SupportPermission, SupportRole } from "./roles";
@@ -555,6 +556,29 @@ const auditFilters = {
   to: optional(date),
 };
 
+/** One macro action, by its `type`: only the fields that type takes. */
+function macroAction(value: unknown, path: string): MacroAction {
+  const type = shape({ type: oneOf("reply", "note", "addTags", "removeTags", "setField", "assign", "status") })(value, path).type;
+  const tags = list(text(LIBRARY_LIMITS.tag * 2), LIBRARY_LIMITS.ticketTags);
+  switch (type) {
+    case "reply":
+    case "note":
+      return { type, text: text(LIBRARY_LIMITS.body)((value as Record<string, unknown>).text, `${path}.text`) };
+    case "addTags":
+    case "removeTags":
+      return { type, tags: tags((value as Record<string, unknown>).tags, `${path}.tags`) };
+    case "setField": {
+      const input = shape({ key: text(LIBRARY_LIMITS.fieldKey), value: nullable(text(LIBRARY_LIMITS.textValue)) })(value, path);
+      return { type, key: input.key, value: input.value };
+    }
+    case "assign":
+      return { type, assignee: shape({ assignee: nullable(text(200)) })(value, path).assignee };
+    case "status":
+      return { type, status: shape({ status: oneOf("open", "waiting", "solved") })(value, path).status };
+  }
+}
+const fieldValue = (value: unknown, path: string) => (typeof value === "number" ? num(-1e15, 1e15)(value, path) : nullable(text(LIBRARY_LIMITS.textValue))(value, path));
+
 const scheduledInfo = ({ id, sendAt }: { id: string; sendAt: Date }) => ({ id, sendAt });
 const fileInfo = ({ id, filename, contentType, size }: { id: string; filename: string; contentType: string; size: number }) => ({ id, filename, contentType, size });
 const nameOf = (upload: { name?: string }) => (typeof upload.name === "string" && upload.name.trim() ? upload.name.slice(-255) : "file");
@@ -574,6 +598,8 @@ const agentMethods: Record<string, Method<AgentCall>> = {
       createdFrom: optional(date),
       createdTo: optional(date),
       sort: optional(oneOf("priority")),
+      tag: optional(text(100)),
+      field: optional(shape({ key: text(LIBRARY_LIMITS.fieldKey), value: text(LIBRARY_LIMITS.textValue) })),
       page: int(1, 100_000),
       pageSize: int(1, 100),
     }),
@@ -588,6 +614,8 @@ const agentMethods: Record<string, Method<AgentCall>> = {
           customerId: query.customerId,
           createdFrom: query.createdFrom,
           createdTo: query.createdTo,
+          tag: query.tag,
+          field: query.field,
           sort: query.status === "open" ? (query.sort ?? "waiting") : query.status === "solved" ? "solved" : "recent",
           limit: query.pageSize,
           offset: (query.page - 1) * query.pageSize,
@@ -730,6 +758,61 @@ const agentMethods: Record<string, Method<AgentCall>> = {
         agentId: c.agent.id,
         context: c.context,
       })
+  ),
+  listSavedReplies: plain((c) => c.support.listSavedReplies({ agentId: c.agent.id })),
+  saveSavedReply: method(
+    shape({
+      id: optional(nullable(uuid)),
+      title: text(LIBRARY_LIMITS.title),
+      body: text(LIBRARY_LIMITS.body),
+      shortcut: optional(nullable(text(LIBRARY_LIMITS.shortcut + 1))),
+      personal: optional(bool),
+    }),
+    (input, c) => c.support.saveSavedReply({ ...input, agentId: c.agent.id, context: c.context })
+  ),
+  deleteSavedReply: method(shape({ id: uuid }), async (input, c) => {
+    await c.support.deleteSavedReply({ id: input.id, agentId: c.agent.id, context: c.context });
+    return { ok: true };
+  }),
+  listMacros: plain((c) => c.support.listMacros()),
+  saveMacro: method(
+    shape({ id: optional(nullable(uuid)), name: text(LIBRARY_LIMITS.title), actions: list(macroAction, LIBRARY_LIMITS.macroActions) }),
+    (input, c) => c.support.saveMacro({ ...input, agentId: c.agent.id, context: c.context })
+  ),
+  deleteMacro: method(shape({ id: uuid }), async (input, c) => {
+    await c.support.deleteMacro({ id: input.id, agentId: c.agent.id, context: c.context });
+    return { ok: true };
+  }),
+  applyMacro: method(shape({ ticketId: uuid, macroId: uuid, fillReply: optional(bool) }), async (input, c) => {
+    const result = await c.support.applyMacro({ ...input, agentId: c.agent.id, context: c.context });
+    return { reply: result.reply, status: result.status, tags: result.tags, applied: result.applied };
+  }),
+  listTags: plain((c) => c.support.listTags()),
+  updateTags: method(shape({ tags: list(text(LIBRARY_LIMITS.tag * 2), LIBRARY_LIMITS.teamTags) }), async (input, c) => ({
+    tags: await c.support.updateTags({ tags: input.tags, agentId: c.agent.id, context: c.context }),
+  })),
+  setTags: method(
+    shape({ ticketId: uuid, add: optional(list(text(LIBRARY_LIMITS.tag * 2), LIBRARY_LIMITS.ticketTags)), remove: optional(list(text(LIBRARY_LIMITS.tag * 2), LIBRARY_LIMITS.ticketTags)) }),
+    async (input, c) => ({ tags: await c.support.setTags({ ...input, agentId: c.agent.id, context: c.context }) })
+  ),
+  listFields: plain((c) => c.support.listFields()),
+  saveField: method(
+    shape({
+      key: optional(nullable(text(LIBRARY_LIMITS.fieldKey))),
+      label: text(LIBRARY_LIMITS.fieldLabel),
+      type: oneOf("text", "choice", "number", "date"),
+      appliesTo: oneOf("ticket", "customer"),
+      choices: optional(list(text(LIBRARY_LIMITS.choice), LIBRARY_LIMITS.choices)),
+      position: optional(int(0, 10_000)),
+    }),
+    (input, c) => c.support.saveField({ ...input, agentId: c.agent.id, context: c.context })
+  ),
+  deleteField: method(shape({ key: text(LIBRARY_LIMITS.fieldKey) }), async (input, c) => {
+    await c.support.deleteField({ key: input.key, agentId: c.agent.id, context: c.context });
+    return { ok: true };
+  }),
+  setField: method(shape({ ticketId: uuid, key: text(LIBRARY_LIMITS.fieldKey), value: fieldValue }), (input, c) =>
+    c.support.setField({ ...input, agentId: c.agent.id, context: c.context })
   ),
   addNote: method(shape({ ticketId: uuid, text: text(20_000), attachmentIds }), async (input, c) => {
     const note = await c.support.addNote({ ticketId: input.ticketId, agentId: c.agent.id, text: input.text, attachmentIds: input.attachmentIds, context: c.context });

@@ -23,6 +23,7 @@ import {
   User,
   UserX,
   Users,
+  BookText,
 } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -128,7 +129,8 @@ export function AgentShell({ children, title }: { children: React.ReactNode; tit
   const assignee = params.get("assignee");
   const onAi = params.get("screen") === "ai";
   const onInsights = params.get("screen") === "insights";
-  const onTicket = params.has("ticket") || onAi || onInsights;
+  const onLibrary = params.get("screen") === "library";
+  const onTicket = params.has("ticket") || onAi || onInsights || onLibrary;
   const view = (s: string, a?: string) => !onTicket && status === s && (a ? assignee === a : !assignee);
   const c = counts.data;
 
@@ -156,6 +158,7 @@ export function AgentShell({ children, title }: { children: React.ReactNode; tit
               { label: "Spam", href: "/demo-frame?status=spam", icon: ShieldAlert, active: view("spam") },
               { label: "Insights", href: "/demo-frame?screen=insights", icon: BarChart3, active: onInsights },
               { label: "AI", href: "/demo-frame?screen=ai", icon: Sparkles, active: onAi },
+              { label: "Library", href: "/demo-frame?screen=library", icon: BookText, active: onLibrary },
             ],
           },
           {

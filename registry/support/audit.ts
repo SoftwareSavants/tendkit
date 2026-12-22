@@ -28,6 +28,10 @@ export const AUDIT_ACTIONS = [
   "ticket.contact_changed",
   "ticket.started",
   "ticket.follow_ups_changed",
+  "ticket.tagged",
+  "ticket.field_set",
+  "customer.field_set",
+  "macro.applied",
   "message.retried",
   "file.uploaded",
   "reply.scheduled",
@@ -66,6 +70,16 @@ export const AUDIT_ACTIONS = [
   "settings.audit",
   "settings.business_hours",
   "settings.sla",
+  "settings.tags",
+  "saved_reply.created",
+  "saved_reply.updated",
+  "saved_reply.deleted",
+  "macro.created",
+  "macro.updated",
+  "macro.deleted",
+  "field.created",
+  "field.updated",
+  "field.deleted",
   "access.refused",
   "access.denied",
   "audit.exported",
@@ -88,7 +102,11 @@ export type AuditTargetType =
   | "setting"
   | "topic"
   | "kind"
-  | "agent";
+  | "agent"
+  | "customer"
+  | "saved_reply"
+  | "macro"
+  | "field";
 
 /** Where a request came from, as your route saw it. The handler fills it in; pass it from your own API layer. */
 export type RequestContext = { ip?: string | null; userAgent?: string | null };

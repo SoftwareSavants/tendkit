@@ -3,13 +3,14 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, CornerDownLeft, Inbox, Lock, MessageSquare, RotateCw, Search, Settings2, Sparkles, User, UserMinus, Users } from "lucide-react";
+import { Ban, CornerDownLeft, Inbox, ListChecks, Lock, MessageSquare, RotateCw, Search, Settings2, Sparkles, User, UserMinus, Users } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut } from "@/components/ui/command";
 import { useSupport, useCan } from "./provider";
 import type { TicketDetail, TicketStatus } from "./client";
 import { contactLabel } from "./format";
 import { AgentAvatar, COMMAND_EVENT, COMPOSE_EVENT, StatusIcon, withParams } from "./parts";
+import { MACRO_EVENT, useMacros } from "./macros";
 
 /**
  * Cmd/Ctrl+K: every action the signed-in agent's role allows, from anywhere on the inbox or a
@@ -23,7 +24,7 @@ export function SupportCommandMenu({ ticketId = null }: { ticketId?: string | nu
   const router = useRouter();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [page, setPage] = useState<"root" | "assign">("root");
+  const [page, setPage] = useState<"root" | "assign" | "macro">("root");
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
 
@@ -60,6 +61,7 @@ export function SupportCommandMenu({ ticketId = null }: { ticketId?: string | nu
     enabled: Boolean(ticketId),
   }).data as TicketDetail | undefined;
   const agents = useQuery({ queryKey: ["support", "agents"], queryFn: () => client.listAgents(), staleTime: 5 * 60_000, enabled: open });
+  const macros = useMacros(open && Boolean(ticketId)).data;
   const results = useQuery({
     queryKey: ["support", "command", "search", search],
     queryFn: () => client.listTickets({ search, page: 1, pageSize: 6 }),
@@ -81,6 +83,8 @@ export function SupportCommandMenu({ ticketId = null }: { ticketId?: string | nu
   };
   const go = (params: Record<string, string | null>) => run(() => router.push(withParams(inboxHref, { status: null, assignee: null, q: null, customer: null, page: null, ...params })));
   const compose = (mode: "reply" | "note") => run(() => requestAnimationFrame(() => window.dispatchEvent(new CustomEvent(COMPOSE_EVENT, { detail: mode }))));
+  // The reply box applies it, so reply text lands there for the agent to read and send.
+  const applyMacro = (id: string) => run(() => requestAnimationFrame(() => window.dispatchEvent(new CustomEvent(MACRO_EVENT, { detail: id }))));
 
   const status = detail?.ticket.status;
   const replyable = detail && status !== "spam" && !detail.replyBlockedReason && can("reply");
@@ -113,11 +117,20 @@ export function SupportCommandMenu({ ticketId = null }: { ticketId?: string | nu
           <CommandInput
             value={query}
             onValueChange={setQuery}
-            placeholder={page === "assign" ? t("command.assignPlaceholder") : detail ? t("command.placeholderTicket", { number: String(detail.ticket.number) }) : t("command.placeholder")}
+            placeholder={page === "assign" ? t("command.assignPlaceholder") : page === "macro" ? t("command.macroPlaceholder") : detail ? t("command.placeholderTicket", { number: String(detail.ticket.number) }) : t("command.placeholder")}
           />
           <CommandList className="max-h-[min(24rem,60svh)]">
             <CommandEmpty>{t("command.empty")}</CommandEmpty>
-            {page === "assign" ? (
+            {page === "macro" ? (
+              <CommandGroup heading={t("command.macros")}>
+                {macros?.map((macro) => (
+                  <CommandItem key={macro.id} value={`${macro.name} ${macro.id}`} onSelect={() => applyMacro(macro.id)}>
+                    <ListChecks />
+                    <span className="truncate">{macro.name}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ) : page === "assign" ? (
               <CommandGroup heading={t("command.assignTo")}>
                 <CommandItem value={`me ${t("ticket.assignToMe")}`} onSelect={() => run(() => assign.mutate(viewerId))}>
                   <User />
@@ -182,6 +195,18 @@ export function SupportCommandMenu({ ticketId = null }: { ticketId?: string | nu
                       >
                         <Users />
                         {t("command.assignOther")}
+                      </CommandItem>
+                    )}
+                    {status !== "spam" && Boolean(macros?.length) && (
+                      <CommandItem
+                        value={t("command.applyMacro")}
+                        onSelect={() => {
+                          setPage("macro");
+                          setQuery("");
+                        }}
+                      >
+                        <ListChecks />
+                        {t("command.applyMacro")}
                       </CommandItem>
                     )}
                     {detail.customer && (

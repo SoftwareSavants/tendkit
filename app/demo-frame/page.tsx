@@ -10,6 +10,7 @@ import { SupportInsights } from "@/registry/support-ui/support-insights";
 import { SupportRequest, SupportRequests } from "@/registry/support-ui/support-requests";
 import { SupportWorkspace } from "@/registry/support-ui/support-workspace";
 import { SupportAiSettings } from "@/registry/support-ui/support-ai-settings";
+import { SupportLibrary } from "@/registry/support-ui/library";
 import { VIEWER, createDemoClients, demoSignal } from "@/site/demo-client";
 import { AccountPanel } from "@/site/demo/account-panel";
 import { AgentShell, CustomerShell } from "@/site/demo/app-shell";
@@ -71,6 +72,7 @@ function App() {
 
   const ticketId = params.get("ticket");
   const aiSettings = params.get("screen") === "ai";
+  const library = params.get("screen") === "library";
   const insights = screen === "insights";
   return (
     <SupportProvider
@@ -82,11 +84,16 @@ function App() {
       responseTargetMinutes={settings.responseTargetMinutes}
       customerPanel={settings.accountPanel ? (detail) => (detail.customer ? <AccountPanel detail={detail} /> : null) : undefined}
     >
-      <AgentShell title={insights ? "Insights" : aiSettings ? "AI" : ticketId ? "Ticket" : "Inbox"}>
+      <AgentShell title={insights ? "Insights" : aiSettings ? "AI" : library ? "Library" : ticketId ? "Ticket" : "Inbox"}>
         {insights ? (
           <div className="space-y-5">
             <h1 className="text-2xl font-semibold tracking-tight">Insights</h1>
             <SupportInsights />
+          </div>
+        ) : library ? (
+          <div className="space-y-5">
+            <h1 className="text-2xl font-semibold tracking-tight">Library</h1>
+            <SupportLibrary />
           </div>
         ) : aiSettings ? (
           <div className="space-y-5">

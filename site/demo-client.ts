@@ -12,15 +12,20 @@ import type {
   AutopilotTopic,
   BroadcastPreview,
   Customer,
+  FieldDefinition,
+  FieldView,
   FileInfo,
   Gap,
   GuidanceSuggestion,
+  Macro,
+  MacroAction,
   Outreach,
   OutreachKind,
   PortalMessage,
   PortalTicket,
   ProposedAction,
   Recipient,
+  SavedReply,
   DaySeries,
   PeriodTotals,
   Spike,
@@ -39,6 +44,7 @@ import type {
   TimelineMessage,
 } from "@/registry/support-ui/client";
 import { INCIDENT_KIND, handoffNote, personalise, type AskTurn } from "@/registry/support/proactive";
+import { checkFieldValue, fieldKeyFrom, normalizeTags, renderTemplate, templateValues } from "@/registry/support/library";
 
 /*
  * The live demo's backend: the same contract your API gives the screens, kept in memory in the
@@ -1004,6 +1010,77 @@ export function createDemoClients(onChange: () => void): { agent: SupportClient;
   const event = (ticketId: string, type: TimelineEvent["type"], data: Record<string, unknown>) =>
     s.events.get(ticketId)!.push({ id: nextId("evt"), type, actorId: VIEWER.id, data, createdAt: new Date() });
 
+  // Saved replies, macros, tags and fields: the team's library, seeded here and kept in memory.
+  const lib = {
+    replies: [
+      { id: "reply_1", title: "Payout timing", body: "Hi {customer.firstName}, payouts reach your bank within 2 business days of the sale. If one is late, reply with the payout date and we'll trace it.\n\n{agent.firstName}", shortcut: "payout", ownerId: null, updatedAt: minutes(60 * 24 * 9) },
+      { id: "reply_2", title: "Invoice download", body: "Hi {customer.firstName}, you'll find every invoice under Settings > Billing > Invoices, as a PDF. I've attached last month's here too.", shortcut: "invoice", ownerId: null, updatedAt: minutes(60 * 24 * 20) },
+      { id: "reply_3", title: "Closing check-in", body: "Is there anything else I can help with on {ticket.number}? If not, I'll close it for now.", shortcut: null, ownerId: VIEWER.id, updatedAt: minutes(60 * 24 * 3) },
+    ] as SavedReply[],
+    macros: [
+      {
+        id: "macro_1",
+        name: "Refund on its way",
+        actions: [
+          { type: "reply", text: "Hi {customer.firstName}, I've started your refund. It reaches your card in 5 to 10 business days.\n\n{agent.firstName}" },
+          { type: "addTags", tags: ["refund"] },
+          { type: "setField", key: "reason", value: "Refund" },
+          { type: "status", status: "solved" },
+        ],
+        updatedAt: minutes(60 * 24 * 12),
+      },
+      { id: "macro_2", name: "Bug: send to engineering", actions: [{ type: "addTags", tags: ["bug"] }, { type: "setField", key: "reason", value: "Bug" }, { type: "assign", assignee: "agent_tom" }, { type: "note", text: "Sent to engineering for {customer.company}." }], updatedAt: minutes(60 * 24 * 30) },
+    ] as Macro[],
+    tags: ["billing", "bug", "refund", "vip"],
+    ticketTags: new Map<string, string[]>(),
+    fields: [
+      { key: "reason", label: "Reason", type: "choice", appliesTo: "ticket", choices: ["Billing question", "Refund", "Bug", "Feature request"], position: 0 },
+      { key: "order_number", label: "Order number", type: "text", appliesTo: "ticket", choices: [], position: 1 },
+      { key: "region", label: "Region", type: "choice", appliesTo: "customer", choices: ["Europe", "North America", "Asia Pacific"], position: 2 },
+    ] as FieldDefinition[],
+    values: new Map<string, string>([["customer:acc_northwind:region", "Europe"]]),
+  };
+  // A few tickets come tagged, found by subject so the seed's ids can change.
+  for (const [subject, tags, reason] of [
+    ["Payout not received", ["payouts", "vip"], "Billing question"],
+    ["Export to CSV isn't showing all rows", ["bug"], "Bug"],
+    ["Change our billing email", ["billing"], null],
+    ["Add our VAT number to invoices", ["billing", "invoices", "vip"], "Billing question"],
+  ] as const) {
+    const t = s.tickets.find((x) => x.subject === subject);
+    if (!t) continue;
+    lib.ticketTags.set(t.id, [...tags]);
+    if (reason) lib.values.set(`ticket:${t.id}:reason`, reason);
+  }
+  const tagsOf = (ticketId: string) => lib.ticketTags.get(ticketId) ?? [];
+  const valueKey = (t: Ticket, field: FieldDefinition) => (field.appliesTo === "customer" ? (t.customerId ? `customer:${t.customerId}:${field.key}` : null) : `ticket:${t.id}:${field.key}`);
+  const fieldViews = (t: Ticket): FieldView[] =>
+    lib.fields
+      .filter((f) => f.appliesTo === "ticket" || t.customerId)
+      .map(({ key, label, type, appliesTo, choices }) => ({ key, label, type, appliesTo, choices, value: lib.values.get(valueKey(t, { key, appliesTo } as FieldDefinition)!) ?? null }));
+  const variables = (t: Ticket) =>
+    templateValues({ contact: t.contact, customer: customer(t.customerId), agent: VIEWER, ticket: { number: t.number, subject: t.subject }, fields: fieldViews(t) });
+  const changeTags = (t: Ticket, add: string[], remove: string[]) => {
+    const added = normalizeTags(add);
+    const removed = normalizeTags(remove);
+    if ("error" in added) throw new Error(added.error);
+    if ("error" in removed) throw new Error(removed.error);
+    const next = [...tagsOf(t.id).filter((tag) => !removed.tags.includes(tag)), ...added.tags.filter((tag) => !tagsOf(t.id).includes(tag))];
+    lib.ticketTags.set(t.id, next);
+    return next;
+  };
+  const setValue = (t: Ticket, key: string, raw: string | null) => {
+    const field = lib.fields.find((f) => f.key === key);
+    if (!field) throw new Error("This field doesn't exist.");
+    const where = valueKey(t, field);
+    if (!where) throw new Error("Link a customer first.");
+    const checked = checkFieldValue(field, raw);
+    if ("error" in checked) throw new Error(checked.error);
+    if (checked.value === null) lib.values.delete(where);
+    else lib.values.set(where, checked.value);
+    return { ...field, value: checked.value };
+  };
+
   const listItem = (t: Ticket): TicketListItem => {
     const last = s.messages.get(t.id)!.filter((m) => m.kind !== "note").at(-1)!;
     const read = s.reads.get(t.id);
@@ -1024,6 +1101,7 @@ export function createDemoClients(onChange: () => void): { agent: SupportClient;
       urgency: s.insights.get(t.id)?.urgency ?? null,
       summary: s.insights.get(t.id)?.summary ?? null,
       draftReady: s.suggestions.get(t.id)?.kind === "draft",
+      tags: tagsOf(t.id),
     };
   };
 
@@ -1393,6 +1471,8 @@ export function createDemoClients(onChange: () => void): { agent: SupportClient;
       if (q.topic) items = items.filter((t) => s.insights.get(t.id)?.topic === q.topic);
       if (q.channel) items = items.filter((t) => t.channel === q.channel);
       if (q.customerId) items = items.filter((t) => t.customerId === q.customerId);
+      if (q.tag) items = items.filter((t) => tagsOf(t.id).includes(q.tag!.trim().toLowerCase()));
+      if (q.field) items = items.filter((t) => fieldViews(t).some((f) => f.key === q.field!.key && f.value === q.field!.value));
       if (q.createdFrom) items = items.filter((t) => +new Date(t.createdAt) >= +q.createdFrom!);
       if (q.createdTo) items = items.filter((t) => +new Date(t.createdAt) < +q.createdTo!);
       if (q.assignee === "me") items = items.filter((t) => t.assigneeId === VIEWER.id);
@@ -1457,7 +1537,114 @@ export function createDemoClients(onChange: () => void): { agent: SupportClient;
         accountFacts: accountFacts(t.customerId),
         insight: s.insights.get(id) ?? null,
         suggestion: s.suggestions.get(id) ?? null,
+        tags: tagsOf(id),
+        fields: fieldViews(t),
+        variables: variables(t),
       });
+    },
+
+    async listSavedReplies() {
+      return delay(lib.replies.filter((r) => !r.ownerId || r.ownerId === VIEWER.id).sort((a, b) => a.title.localeCompare(b.title)));
+    },
+    async saveSavedReply({ id, title, body, shortcut, personal }) {
+      const clash = shortcut && lib.replies.find((r) => r.shortcut === shortcut.toLowerCase() && r.id !== id);
+      if (clash) throw new Error(`"${clash.title}" already uses /${clash.shortcut}.`);
+      const reply: SavedReply = { id: id ?? nextId("reply"), title: title.trim(), body: body.trim(), shortcut: shortcut?.trim().toLowerCase() || null, ownerId: personal ? VIEWER.id : null, updatedAt: new Date() };
+      lib.replies = [...lib.replies.filter((r) => r.id !== reply.id), reply];
+      return delay(reply);
+    },
+    async deleteSavedReply({ id }) {
+      lib.replies = lib.replies.filter((r) => r.id !== id);
+      return delay({ ok: true });
+    },
+    async listMacros() {
+      return delay([...lib.macros].sort((a, b) => a.name.localeCompare(b.name)));
+    },
+    async saveMacro({ id, name, actions }) {
+      if (!actions.length) throw new Error("Add at least one action.");
+      const macro: Macro = { id: id ?? nextId("macro"), name: name.trim(), actions, updatedAt: new Date() };
+      lib.macros = [...lib.macros.filter((m) => m.id !== macro.id), macro];
+      return delay(macro);
+    },
+    async deleteMacro({ id }) {
+      lib.macros = lib.macros.filter((m) => m.id !== id);
+      return delay({ ok: true });
+    },
+    async applyMacro({ ticketId, macroId, fillReply }) {
+      const t = ticket(ticketId);
+      const macro = lib.macros.find((m) => m.id === macroId);
+      if (!macro) throw new Error("This macro doesn't exist.");
+      const find = <K extends MacroAction["type"]>(type: K) => macro.actions.find((a): a is Extract<MacroAction, { type: K }> => a.type === type);
+      const applied: MacroAction["type"][] = [];
+      for (const action of macro.actions) {
+        if (action.type === "addTags") changeTags(t, action.tags, []);
+        else if (action.type === "removeTags") changeTags(t, [], action.tags);
+        else if (action.type === "setField") {
+          if (lib.fields.find((f) => f.key === action.key)?.appliesTo === "customer" && !t.customerId) continue;
+          setValue(t, action.key, action.value);
+        } else continue;
+        applied.push(action.type);
+      }
+      const assign = find("assign");
+      if (assign) {
+        t.assigneeId = assign.assignee === "me" ? VIEWER.id : assign.assignee;
+        event(ticketId, "assigned", { to: t.assigneeId });
+        applied.push("assign");
+      }
+      const reply = fillReply ? find("reply") : undefined;
+      const status = find("status");
+      if (status && !reply) {
+        event(ticketId, "status_changed", { from: t.status, to: status.status });
+        t.status = status.status;
+        applied.push("status");
+      }
+      const note = find("note");
+      if (note) {
+        s.messages.get(ticketId)!.push(message({ kind: "note", text: renderTemplate(note.text, variables(t)), authorId: VIEWER.id, createdAt: new Date() }));
+        applied.push("note");
+      }
+      onChange();
+      return delay({ reply: reply ? renderTemplate(reply.text, variables(t)) : null, status: reply && status ? status.status : null, tags: tagsOf(ticketId), applied });
+    },
+    async listTags() {
+      const counts = new Map<string, number>();
+      for (const t of s.tickets) if (t.status !== "spam") for (const tag of tagsOf(t.id)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      const all = [...new Set([...lib.tags, ...counts.keys()])].sort();
+      return delay(all.map((tag) => ({ tag, team: lib.tags.includes(tag), tickets: counts.get(tag) ?? 0 })));
+    },
+    async updateTags({ tags }) {
+      const checked = normalizeTags(tags);
+      if ("error" in checked) throw new Error(checked.error);
+      lib.tags = checked.tags.sort();
+      return delay({ tags: lib.tags });
+    },
+    async setTags({ ticketId, add, remove }) {
+      const tags = changeTags(ticket(ticketId), add ?? [], remove ?? []);
+      onChange();
+      return delay({ tags });
+    },
+    async listFields() {
+      return delay([...lib.fields].sort((a, b) => a.position - b.position));
+    },
+    async saveField({ key, label, type, appliesTo, choices }) {
+      const existing = key ? lib.fields.find((f) => f.key === key) : undefined;
+      let next = existing?.key ?? fieldKeyFrom(label);
+      for (let n = 2; !existing && lib.fields.some((f) => f.key === next); n++) next = `${fieldKeyFrom(label)}_${n}`;
+      const field: FieldDefinition = { key: next, label: label.trim(), type: existing?.type ?? type, appliesTo: existing?.appliesTo ?? appliesTo, choices: choices ?? [], position: existing?.position ?? lib.fields.length };
+      lib.fields = [...lib.fields.filter((f) => f.key !== field.key), field];
+      return delay(field);
+    },
+    async deleteField({ key }) {
+      const user = lib.macros.find((m) => m.actions.some((a) => a.type === "setField" && a.key === key));
+      if (user) throw new Error(`"${user.name}" sets this field. Change the macro first.`);
+      lib.fields = lib.fields.filter((f) => f.key !== key);
+      for (const where of [...lib.values.keys()]) if (where.endsWith(`:${key}`)) lib.values.delete(where);
+      return delay({ ok: true });
+    },
+    async setField({ ticketId, key, value }) {
+      const view = setValue(ticket(ticketId), key, value);
+      onChange();
+      return delay(view);
     },
 
     async reply({ ticketId, text, attachmentIds, status, cc }) {
@@ -1603,6 +1790,26 @@ export function createDemoClients(onChange: () => void): { agent: SupportClient;
         })).sort((a, b) => b.tickets - a.tickets),
         reopened,
         late,
+        tags: [
+          ["billing", 0.18, 0.2],
+          ["payouts", 0.12, 0.09],
+          ["refund", 0.08, 0.1],
+          ["bug", 0.06, 0.04],
+          ["vip", 0.04, 0.04],
+        ].map(([tag, now, then]) => ({ tag: tag as string, tickets: Math.round(opened * (now as number)), before: Math.round(before * (then as number)) })),
+        fields: [
+          {
+            key: "reason",
+            label: "Reason",
+            appliesTo: "ticket" as const,
+            values: [
+              ["Billing question", 0.31],
+              ["Refund", 0.12],
+              ["Bug", 0.09],
+              ["Feature request", 0.05],
+            ].map(([value, share]) => ({ value: value as string, tickets: Math.round(opened * (share as number)) })),
+          },
+        ],
       });
     },
 

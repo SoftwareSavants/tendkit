@@ -58,6 +58,7 @@ export default function Screens() {
         { id: "send-later", title: "Send later" },
         { id: "follow-ups", title: "Follow-ups" },
         { id: "slas", title: "SLAs and business hours" },
+        { id: "library", title: "Saved replies and macros" },
         { id: "audit-log", title: "Audit log" },
         { id: "ai", title: "AI" },
         { id: "translations", title: "Translations" },
@@ -217,6 +218,16 @@ export default function Screens() {
           { name: "updateBusinessHours / updateSlaSettings", type: "(Partial<...>) => Promise<...>", description: "The update methods with your signed-in agent's id. Admins only (the settings permission)." },
         ]}
       />
+
+      <H2 id="library">Saved replies and macros</H2>
+      <p>
+        Mount <code>SupportLibrary</code> from <code>library.tsx</code> on a page (the starter&apos;s is at{" "}
+        <code>/inbox/library</code>) for saved replies, macros, custom fields and the tag list. With them set up,{" "}
+        <code>/</code> in the reply box lists saved replies above approved answers, the reply box and the command menu
+        apply macros, the bulk bar applies them to several tickets, the ticket&apos;s sidebar shows its tags and fields,
+        and the inbox&apos;s Filter menu narrows by tag or choice field. See{" "}
+        <Link href="/docs/library">Saved replies, macros, tags and fields</Link>.
+      </p>
 
       <H2 id="audit-log">Audit log</H2>
       <p>

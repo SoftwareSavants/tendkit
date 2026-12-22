@@ -19,6 +19,7 @@ import type { FollowUpSettings } from "./follow-ups";
 import type { BusinessHours } from "./hours";
 import type { SlaSettings, SlaState } from "./sla";
 import type { AuditActor, AuditEntry, AuditSettings, NewAuditEntry } from "./audit";
+import type { FieldDefinition, FieldScope, FieldValue, Macro, NewMacro, NewSavedReply, SavedReply } from "./library";
 
 /**
  * Everything the service needs from a database. `postgres/store.ts` implements it with Drizzle;
@@ -212,6 +213,47 @@ export interface SupportStore {
   listSlaCandidates(query: { now: Date; limit: number }): Promise<{ ticket: Ticket; sla: SlaState | null }[]>;
   /** Makes every open or waiting ticket's row due now, so new settings reach them. */
   recheckSla(now: Date): Promise<void>;
+
+  /* Saved replies, macros, tags and custom fields (`0016_library.sql`). */
+
+  /** The team's saved replies and `ownerId`'s own, by title. */
+  listSavedReplies(ownerId: string): Promise<SavedReply[]>;
+  getSavedReply(id: string): Promise<SavedReply | null>;
+  insertSavedReply(input: NewSavedReply, at: Date): Promise<SavedReply>;
+  /** Null when it's gone. */
+  updateSavedReply(id: string, patch: Partial<Pick<SavedReply, "title" | "body" | "shortcut" | "ownerId">>, at: Date): Promise<SavedReply | null>;
+  deleteSavedReply(id: string): Promise<boolean>;
+  /** By name. */
+  listMacros(): Promise<Macro[]>;
+  getMacro(id: string): Promise<Macro | null>;
+  insertMacro(input: NewMacro, at: Date): Promise<Macro>;
+  updateMacro(id: string, patch: Partial<Pick<Macro, "name" | "actions">>, at: Date): Promise<Macro | null>;
+  deleteMacro(id: string): Promise<boolean>;
+
+  /** The team's tag list, or null when nobody has saved one. */
+  getTeamTags(): Promise<string[] | null>;
+  saveTeamTags(tags: string[], by: string, at: Date): Promise<void>;
+  /** The tags of these tickets, each ticket's in the order they were added. */
+  getTicketTags(ticketIds: string[]): Promise<Map<string, string[]>>;
+  /** Adds the tags a ticket doesn't have and removes the others given. Tags already normalized. */
+  changeTicketTags(ticketId: string, change: { add: string[]; remove: string[] }, at: Date): Promise<void>;
+  /** The tags on tickets that aren't spam, most used first. */
+  countTags(limit: number): Promise<{ tag: string; tickets: number }[]>;
+
+  /** By `position`, then key. */
+  listFields(): Promise<FieldDefinition[]>;
+  /** Creates the field, or changes its label, choices and position when its key exists. */
+  saveField(field: Omit<FieldDefinition, "createdAt" | "updatedAt">, at: Date): Promise<FieldDefinition>;
+  /** Deletes the field and every value saved for it. */
+  deleteField(key: string): Promise<boolean>;
+  getFieldValues(subjectType: FieldScope, subjectIds: string[]): Promise<FieldValue[]>;
+  /** Saves a value, or with null removes it. */
+  setFieldValue(input: { subjectType: FieldScope; subjectId: string; key: string; value: string | null; by: string | null; at: Date }): Promise<void>;
+  /** How many tickets opened in a range carry each tag (not spam), and how many for each value of these fields. */
+  libraryCounts(range: { from: Date; to: Date }, fields: { key: string; appliesTo: FieldScope }[]): Promise<{
+    tags: { tag: string; tickets: number }[];
+    fields: { key: string; value: string; tickets: number }[];
+  }>;
 }
 
 export type AuditQuery = {
@@ -286,6 +328,10 @@ export type TicketQuery = {
   search?: string;
   /** Customers whose name matched the search, resolved by the directory. */
   searchCustomerIds?: string[];
+  /** Only tickets with this tag (normalized). */
+  tag?: string;
+  /** Only tickets whose field has this value: the ticket's own, or its customer's for a customer field. */
+  field?: { key: string; value: string; appliesTo: FieldScope };
   /** "priority": most urgent first (from Copilot's insights; needs the AI tables), then longest waiting. */
   sort: "waiting" | "recent" | "solved" | "priority";
   limit: number;

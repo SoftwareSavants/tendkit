@@ -4,6 +4,7 @@ import type { FollowUpSettings } from "../follow-ups";
 import type { AuditSettings } from "../audit";
 import type { BusinessHours } from "../hours";
 import type { SlaClocksJson, SlaSettings } from "../sla";
+import type { MacroAction } from "../library";
 
 /*
  * Support tables for SQLite and Cloudflare D1. Same shape as the Postgres schema: ids that point
@@ -256,6 +257,8 @@ export const supportSettings = sqliteTable("support_settings", {
   audit: text("audit", { mode: "json" }).$type<AuditSettings | null>(),
   hours: text("hours", { mode: "json" }).$type<BusinessHours | null>(),
   sla: text("sla", { mode: "json" }).$type<SlaSettings | null>(),
+  /** The team's tag list, which the tag picker suggests (`0016_library.sql`). */
+  tags: text("tags", { mode: "json" }).$type<string[] | null>(),
   updatedBy: text("updated_by"),
   updatedAt: updatedAt(),
 });
@@ -343,4 +346,78 @@ export const supportSla = sqliteTable(
     updatedAt: updatedAt(),
   },
   (t) => [index("support_sla_check_idx").on(t.checkAt)]
+);
+
+/* Saved replies, macros, tags and custom fields (`library.ts`, `0016_library.sql`). */
+
+/** Text an agent inserts into the reply box. `owner_id` null: the team's; set: one agent's own. */
+export const supportSavedReplies = sqliteTable(
+  "support_saved_replies",
+  {
+    id: id(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    shortcut: text("shortcut"),
+    ownerId: text("owner_id"),
+    createdBy: text("created_by"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("support_saved_replies_owner_idx").on(t.ownerId)]
+);
+
+/** A named list of actions (`MacroAction`) applied to a ticket in one go. */
+export const supportMacros = sqliteTable("support_macros", {
+  id: id(),
+  name: text("name").notNull(),
+  actions: text("actions", { mode: "json" }).$type<MacroAction[]>().notNull(),
+  createdBy: text("created_by"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** A ticket's tags, lowercase and trimmed. */
+export const supportTicketTags = sqliteTable(
+  "support_ticket_tags",
+  {
+    ticketId: text("ticket_id")
+      .notNull()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    tag: text("tag").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.ticketId, t.tag] }), index("support_ticket_tags_tag_idx").on(t.tag)]
+);
+
+/** The team's custom fields. `key` never changes, nor `type`. */
+export const supportFields = sqliteTable("support_fields", {
+  key: text("key").primaryKey(),
+  label: text("label").notNull(),
+  /** text | choice | number | date */
+  type: text("type").notNull(),
+  /** ticket | customer */
+  appliesTo: text("applies_to").notNull(),
+  choices: text("choices", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
+  position: integer("position").notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/**
+ * Custom field values: a ticket's (`subject_type` "ticket", its id) or a customer's ("customer",
+ * your customer id). Stored as text: numbers as written, dates as YYYY-MM-DD.
+ */
+export const supportFieldValues = sqliteTable(
+  "support_field_values",
+  {
+    subjectType: text("subject_type").notNull(),
+    subjectId: text("subject_id").notNull(),
+    key: text("key")
+      .notNull()
+      .references(() => supportFields.key, { onDelete: "cascade" }),
+    value: text("value").notNull(),
+    updatedBy: text("updated_by"),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.subjectType, t.subjectId, t.key] }), index("support_field_values_value_idx").on(t.key, t.value)]
 );

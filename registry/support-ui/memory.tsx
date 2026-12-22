@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Loader2 } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -285,56 +284,4 @@ export function matchAnswers(answers: ApprovedAnswer[], query: string, language:
     .filter((match): match is { answer: ApprovedAnswer; score: number } => match !== null)
     .sort((a, b) => b.score - a.score || a.answer.title.localeCompare(b.answer.title))
     .map((match) => match.answer);
-}
-
-export const answerOptionId = (id: string) => `support-answer-${id}`;
-
-/** The list above the reply box while an agent types "/". The reply box keeps the focus and the keys. */
-export function AnswerPicker({
-  answers,
-  active,
-  onActive,
-  onChoose,
-}: {
-  answers: ApprovedAnswer[];
-  /** The highlighted answer's index. */
-  active: number;
-  onActive: (index: number) => void;
-  onChoose: (answer: ApprovedAnswer) => void;
-}) {
-  const { t } = useSupport();
-  useEffect(() => {
-    const id = answers[active]?.id;
-    if (id) document.getElementById(answerOptionId(id))?.scrollIntoView({ block: "nearest" });
-  }, [active, answers]);
-  return (
-    <div className="absolute inset-x-3 bottom-full z-20 mb-1 max-w-lg overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-md">
-      {answers.length ? (
-        <ul role="listbox" id="support-answers" aria-label={t("ai.answers.heading")} className="max-h-64 overflow-y-auto p-1">
-          {answers.map((answer, index) => (
-            <li
-              key={answer.id}
-              id={answerOptionId(answer.id)}
-              role="option"
-              aria-selected={index === active}
-              onMouseEnter={() => onActive(index)}
-              // The reply box must not lose focus to the click.
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onChoose(answer)}
-              className={cn("cursor-pointer rounded-md px-2.5 py-1.5", index === active && "bg-accent text-accent-foreground")}
-            >
-              <p dir="auto" className="truncate text-sm font-medium">
-                {answer.title}
-              </p>
-              <p dir="auto" className="truncate text-xs text-muted-foreground">
-                {answer.text.replace(/\s+/g, " ")}
-              </p>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="px-3 py-2.5 text-sm text-muted-foreground">{t("ai.answers.noMatch")}</p>
-      )}
-    </div>
-  );
 }

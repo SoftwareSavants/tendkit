@@ -129,6 +129,7 @@ export function SupportInsights() {
             <Team data={data} days={days} />
             <Customers data={data} days={days} from={period.from} />
           </div>
+          <Labels data={data} days={days} from={period.from} />
         </div>
       )}
 
@@ -637,6 +638,66 @@ function Customers({ data, days, from }: { data: SupportStats; days: Days; from:
         <Empty>{t("insights.customers.empty")}</Empty>
       )}
     </Section>
+  );
+}
+
+/** Tags and choice fields on the period's tickets: each row opens those tickets in the inbox. Nothing without them. */
+function Labels({ data, days, from }: { data: SupportStats; days: Days; from: Date }) {
+  const { t, locale, inboxHref } = useSupport();
+  const tags = data.tags ?? [];
+  const fields = data.fields ?? [];
+  if (!tags.length && !fields.length) return null;
+  const opened = data.current.opened || 1;
+  return (
+    <div className="grid gap-10 @3xl:grid-cols-2">
+      {tags.length > 0 && (
+        <Section title={t("insights.tags.heading")} help={t("insights.tags.help")}>
+          <ul className="divide-y overflow-hidden rounded-lg border bg-card">
+            {tags.map((row) => (
+              <li key={row.tag}>
+                <Link href={inboxLink(inboxHref, { status: "all", tag: row.tag, from })} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm transition-colors hover:bg-muted/50">
+                  <bdi className="truncate font-medium">{row.tag}</bdi>
+                  <span className="flex shrink-0 items-center gap-3 tabular-nums">
+                    <ShareBar count={row.tickets} total={opened} />
+                    <Delta now={row.tickets} before={row.before} days={days} />
+                    {number(row.tickets, locale)}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+      {fields.map((field) => (
+        <Section key={field.key} title={field.label} help={t(field.appliesTo === "customer" ? "insights.fields.customerHelp" : "insights.fields.help")}>
+          <ul className="divide-y overflow-hidden rounded-lg border bg-card">
+            {field.values.map((row) => (
+              <li key={row.value}>
+                <Link
+                  href={inboxLink(inboxHref, { status: "all", field: `${field.key}:${row.value}`, from })}
+                  className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm transition-colors hover:bg-muted/50"
+                >
+                  <bdi className="truncate font-medium">{row.value}</bdi>
+                  <span className="flex shrink-0 items-center gap-3 tabular-nums">
+                    <ShareBar count={row.tickets} total={opened} />
+                    {number(row.tickets, locale)}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ))}
+    </div>
+  );
+}
+
+/** A row's share of the period's tickets. */
+function ShareBar({ count, total }: { count: number; total: number }) {
+  return (
+    <span className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-muted @xl:block" aria-hidden>
+      <span className="block h-full rounded-full bg-primary/60" style={{ width: `${Math.min(100, Math.round((count / total) * 100))}%` }} />
+    </span>
   );
 }
 

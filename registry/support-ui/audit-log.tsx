@@ -24,6 +24,10 @@ const GROUPS = [
   ["outreach", "outreach."],
   ["action", "action."],
   ["answer", "answer."],
+  ["macro", "macro."],
+  ["saved_reply", "saved_reply."],
+  ["field", "field."],
+  ["customer", "customer."],
   ["access", "access."],
   ["audit", "audit."],
 ] as const;

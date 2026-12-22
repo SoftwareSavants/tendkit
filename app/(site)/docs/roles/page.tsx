@@ -109,6 +109,7 @@ export default function Roles() {
           { name: "reply", type: "admin, agent", description: "Reply, schedule a reply (and edit, send now or cancel one), retry a failed message, answer an alert by email." },
           { name: "note / upload", type: "every role", description: "Write an internal note; upload a file to a ticket." },
           { name: "assign / status / spam / link", type: "admin, agent", description: "Assign, change status, mark as spam and undo it, change a ticket's customer or contact." },
+          { name: "tag", type: "admin, agent", description: <>Change a ticket&apos;s tags and custom fields, and apply a macro that does. See <Link href="/docs/library">Saved replies, macros, tags and fields</Link>.</> },
           { name: "follow_up", type: "admin, agent", description: "Move or turn off one ticket's follow-ups." },
           { name: "start", type: "admin, agent", description: "Write to a customer first, with its uploads and a drafted opening." },
           { name: "copilot", type: "admin, agent", description: "Drafts, rewrites, voice, answering Copilot's questions, discarding a draft, correcting topic or urgency, gaps, articles, acknowledging a spike." },
@@ -116,6 +117,7 @@ export default function Roles() {
           { name: "brakes", type: "admin, agent", description: "Stop Autopilot, switch a topic or outreach kind off, stop a held reply, flag what went out on its own." },
           { name: "settings", type: "admin", description: "AI settings, guidance, knowledge sync, actions on or off, follow-up settings, business hours and SLA targets." },
           { name: "autopilot", type: "admin", description: "Switch a topic or outreach kind on, start Autopilot again, change its thresholds. canManage still applies." },
+          { name: "library", type: "admin", description: "Change the team's saved replies, macros, custom fields and tag list. Anyone keeps personal saved replies." },
           { name: "broadcast / delete / audit", type: "admin", description: "Message everyone behind a spike; delete an approved answer; read, export and set the audit log." },
         ]}
       />

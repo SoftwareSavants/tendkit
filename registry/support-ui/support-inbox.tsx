@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Ban, Check, CheckCheck, ChevronLeft, ChevronRight, Clock, Inbox, Loader2, Minus, Redo2, Search, SearchX, Sparkles, X } from "lucide-react";
+import { AlertCircle, Ban, Check, CheckCheck, ChevronLeft, ChevronRight, Clock, Inbox, ListFilter, Loader2, Minus, Redo2, Search, SearchX, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SlaBadge } from "./sla";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ import { UrgencyMark } from "./ai";
 import { SpikeAlerts } from "./support-insights";
 import { NewTicketButton } from "./new-ticket-dialog";
 import { OutreachQueue } from "./outreach";
+import { TagChips, hasTicketActions, useMacros } from "./macros";
 
 const TABS: TicketStatus[] = ["open", "waiting", "solved"];
 const PAGE_SIZE = 25;
@@ -36,8 +37,11 @@ export function SupportInbox() {
     const value = params.get(key) ? new Date(params.get(key)!) : null;
     return value && Number.isFinite(value.getTime()) ? value : null;
   };
-  const filters = { topic: params.get("topic"), channel: params.get("channel"), customer: params.get("customer"), from: date("from"), to: date("to") };
-  const filtered = Boolean(filters.topic || filters.channel || filters.customer || filters.from || filters.to);
+  // A field filter is "key:value" in the URL.
+  const fieldParam = params.get("field");
+  const field = fieldParam && fieldParam.includes(":") ? { key: fieldParam.slice(0, fieldParam.indexOf(":")), value: fieldParam.slice(fieldParam.indexOf(":") + 1) } : null;
+  const filters = { topic: params.get("topic"), channel: params.get("channel"), customer: params.get("customer"), tag: params.get("tag"), field: fieldParam, from: date("from"), to: date("to") };
+  const filtered = Boolean(filters.topic || filters.channel || filters.customer || filters.tag || field || filters.from || filters.to);
   // Outreach is a queue of its own next to the ticket lists: messages waiting to be sent, not tickets yet.
   const hasOutreach = Boolean(client.ai?.listOutreach);
   const outreach = hasOutreach && !filtered && params.get("status") === "outreach";
@@ -91,6 +95,8 @@ export function SupportInbox() {
         ...(filters.topic ? { topic: filters.topic } : {}),
         ...(filters.channel ? { channel: filters.channel } : {}),
         ...(filters.customer ? { customerId: filters.customer } : {}),
+        ...(filters.tag ? { tag: filters.tag } : {}),
+        ...(field ? { field } : {}),
         ...(filters.from ? { createdFrom: filters.from } : {}),
         ...(filters.to ? { createdTo: filters.to } : {}),
         assignee: assignee === "any" ? undefined : assignee === "none" ? null : assignee,
@@ -125,10 +131,16 @@ export function SupportInbox() {
     if (button.left < box.left || button.right > box.right) strip.current.scrollLeft += button.left - box.left - 12;
   }, [current, tabCounts]);
   const day = (value: Date) => value.toLocaleDateString(locale, { day: "numeric", month: "short" });
+  // Tags and choice fields to filter by, when the client lists them.
+  const tagList = useQuery({ queryKey: ["support", "tags"], queryFn: () => client.listTags!(), enabled: Boolean(client.listTags), staleTime: 60_000 });
+  const fieldList = useQuery({ queryKey: ["support", "fields"], queryFn: () => client.listFields!(), enabled: Boolean(client.listFields), staleTime: 60_000 });
+  const fieldLabel = field ? (fieldList.data?.find((f) => f.key === field.key)?.label ?? field.key) : null;
   const chips = [
     filters.topic && t("inbox.filters.topic", { value: filters.topic }),
     filters.channel && t("inbox.filters.channel", { value: filters.channel }),
     filters.customer && t("inbox.filters.customer", { value: list.data?.items.find((item) => item.customer?.id === filters.customer)?.customer?.name ?? filters.customer }),
+    filters.tag && t("inbox.filters.tag", { value: filters.tag }),
+    field && t("inbox.filters.field", { field: fieldLabel ?? field.key, value: field.value }),
     filters.from && (filters.to ? t("inbox.filters.opened", { from: day(filters.from), to: day(filters.to) }) : t("inbox.filters.openedSince", { from: day(filters.from) })),
   ].filter((chip): chip is string => Boolean(chip));
   const total = list.data?.total ?? 0;
@@ -172,7 +184,7 @@ export function SupportInbox() {
   const bulkAllowed = can("assign") || can("status") || can("spam");
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const anchor = useRef<string | null>(null);
-  const view = `${status}|${assignee}|${page}|${search}|${outreach}|${filters.topic}|${filters.channel}|${filters.customer}`;
+  const view = `${status}|${assignee}|${page}|${search}|${outreach}|${filters.topic}|${filters.channel}|${filters.customer}|${filters.tag}|${filters.field}`;
   useEffect(() => {
     setSelected(new Set());
     anchor.current = null;
@@ -252,7 +264,7 @@ export function SupportInbox() {
           ))}
           <button
             type="button"
-            onClick={() => setParams({ topic: null, channel: null, customer: null, from: null, to: null, status: status === "all" ? null : status })}
+            onClick={() => setParams({ topic: null, channel: null, customer: null, tag: null, field: null, from: null, to: null, status: status === "all" ? null : status })}
             className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
           >
             <X className="size-3.5" aria-hidden />
@@ -345,6 +357,13 @@ export function SupportInbox() {
                 ))}
             </SelectContent>
           </Select>
+          <InboxFilter
+            tags={(tagList.data ?? []).filter((tag) => tag.tickets > 0).slice(0, 15).map((tag) => tag.tag)}
+            fields={(fieldList.data ?? []).filter((f) => f.type === "choice")}
+            tag={filters.tag}
+            field={field}
+            onChange={(next) => setParams(next)}
+          />
           <NewTicketButton variant="default" size="sm" className="h-8 shrink-0" />
         </div>
       </div>
@@ -501,12 +520,20 @@ function BulkBar({
   const can = useCan();
   const queryClient = useQueryClient();
   const agents = useQuery({ queryKey: ["support", "agents"], queryFn: () => client.listAgents(), staleTime: 5 * 60_000 });
-  const [menu, setMenu] = useState<"assign" | "status" | null>(null);
+  const [menu, setMenu] = useState<"assign" | "status" | "macro" | null>(null);
   const [failed, setFailed] = useState(0);
+  // Macros that do more than fill a reply box: applied to each ticket, reply text left out.
+  const macros = (useMacros().data ?? []).filter(hasTicketActions);
   const run = useMutation({
-    mutationFn: async (change: { assigneeId: string | null } | { status: TicketStatus }) => {
+    mutationFn: async (change: { assigneeId: string | null } | { status: TicketStatus } | { macroId: string }) => {
       const results = await Promise.allSettled(
-        ids.map((ticketId) => ("status" in change ? client.setStatus({ ticketId, status: change.status }) : client.assign({ ticketId, assigneeId: change.assigneeId })))
+        ids.map((ticketId) =>
+          "macroId" in change
+            ? client.applyMacro!({ ticketId, macroId: change.macroId })
+            : "status" in change
+              ? client.setStatus({ ticketId, status: change.status })
+              : client.assign({ ticketId, assigneeId: change.assigneeId })
+        )
       );
       return ids.filter((_, i) => results[i]!.status === "rejected");
     },
@@ -520,7 +547,7 @@ function BulkBar({
       queryClient.invalidateQueries({ queryKey: ["support", "ticket"] });
     },
   });
-  const pick = (change: { assigneeId: string | null } | { status: TicketStatus }) => {
+  const pick = (change: { assigneeId: string | null } | { status: TicketStatus } | { macroId: string }) => {
     setMenu(null);
     run.mutate(change);
   };
@@ -581,6 +608,20 @@ function BulkBar({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
+        {macros.length > 0 && (
+          <DropdownMenu open={menu === "macro"} onOpenChange={(open) => setMenu(open ? "macro" : null)}>
+            <DropdownMenuTrigger className={button} disabled={run.isPending}>
+              {t("inbox.bulk.macro")}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="center" side="top" className="max-h-72 w-auto min-w-48 max-w-72 overflow-y-auto">
+              {macros.map((macro) => (
+                <DropdownMenuItem key={macro.id} onClick={() => pick({ macroId: macro.id })}>
+                  <span className="truncate">{macro.name}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         {can("status") && (
           <button type="button" className={button} disabled={run.isPending} onClick={() => pick({ status: "solved" })} aria-label={t("inbox.bulk.solve")} title={t("inbox.bulk.solve")}>
             <StatusIcon status="solved" />
@@ -611,6 +652,74 @@ function BulkBar({
         )}
       </div>
     </div>
+  );
+}
+
+/** Filter by a tag or a choice field's value. Shown when there are tags in use or choice fields. */
+function InboxFilter({
+  tags,
+  fields,
+  tag,
+  field,
+  onChange,
+}: {
+  tags: string[];
+  fields: { key: string; label: string; choices: string[] }[];
+  tag: string | null;
+  field: { key: string; value: string } | null;
+  onChange: (params: { tag?: string | null; field?: string | null }) => void;
+}) {
+  const { t } = useSupport();
+  const [open, setOpen] = useState(false);
+  if (!tags.length && !fields.length) return null;
+  const choose = (params: { tag?: string | null; field?: string | null }) => {
+    setOpen(false);
+    onChange(params);
+  };
+  const active = Boolean(tag || field);
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger
+        className={cn(
+          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border bg-background px-2.5 text-sm shadow-xs transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none data-[popup-open]:bg-accent data-[state=open]:bg-accent dark:bg-input/30",
+          active && "border-primary/40"
+        )}
+        aria-label={t("inbox.filters.label")}
+        title={t("inbox.filters.label")}
+      >
+        <ListFilter className="size-4 text-muted-foreground" aria-hidden />
+        <span className="hidden @3xl:inline">{t("inbox.filters.label")}</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-80 w-auto min-w-48 max-w-72 overflow-y-auto">
+        {/* Plain headings: a menu label needs a group around it in Base UI. */}
+        {tags.length > 0 && <p className="px-2 py-1.5 text-xs font-medium text-muted-foreground">{t("inbox.filters.tags")}</p>}
+        {tags.map((value) => (
+          <DropdownMenuItem key={`tag:${value}`} onClick={() => choose({ tag: value === tag ? null : value })}>
+            <Check className={cn("size-4", value === tag ? "opacity-100" : "opacity-0")} aria-hidden />
+            <span dir="auto" className="truncate">
+              {value}
+            </span>
+          </DropdownMenuItem>
+        ))}
+        {fields.map((f, i) => (
+          <div key={f.key} role="group" aria-label={f.label}>
+            {(i > 0 || tags.length > 0) && <DropdownMenuSeparator />}
+            <p className="px-2 py-1.5 text-xs font-medium text-muted-foreground">{f.label}</p>
+            {f.choices.map((choice) => {
+              const on = field?.key === f.key && field.value === choice;
+              return (
+                <DropdownMenuItem key={choice} onClick={() => choose({ field: on ? null : `${f.key}:${choice}` })}>
+                  <Check className={cn("size-4", on ? "opacity-100" : "opacity-0")} aria-hidden />
+                  <span dir="auto" className="truncate">
+                    {choice}
+                  </span>
+                </DropdownMenuItem>
+              );
+            })}
+          </div>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -723,6 +832,9 @@ function TicketRow({
             </span>
           )}
           <SlaBadge sla={ticket.sla} />
+          {/* One tag in a narrow list, two when there's room; the rest as +N. */}
+          <TagChips tags={ticket.tags} max={1} className="@md/inbox:hidden" />
+          <TagChips tags={ticket.tags} className="hidden @md/inbox:inline-flex" />
         </div>
         <div className="hidden min-w-0 items-center gap-2 text-sm text-muted-foreground @3xl:col-start-4 @3xl:row-start-1 @3xl:flex" title={assignee}>
           {ticket.assignee ? (

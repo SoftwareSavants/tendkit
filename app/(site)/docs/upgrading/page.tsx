@@ -17,6 +17,7 @@ export default function Upgrading() {
         { id: "see-what-changed", title: "See what changed" },
         { id: "keep-diffs-small", title: "Keep diffs small" },
         { id: "schema-changes", title: "Schema changes" },
+        { id: "library", title: "Taking saved replies, macros, tags and fields" },
         { id: "slas", title: "Taking SLAs and business hours" },
         { id: "roles", title: "Taking roles and the audit log" },
         { id: "follow-ups", title: "Taking follow-ups" },
@@ -78,9 +79,42 @@ export default function Upgrading() {
         <code>support_audit</code> table, a trigger that refuses updates to it, and an <code>audit</code> column on{" "}
         <code>support_settings</code>; it ships with the store) and <code>0015_sla.sql</code> for{" "}
         <Link href="/docs/service#slas">SLAs and business hours</Link> (the <code>support_sla</code> table, and{" "}
-        <code>hours</code> and <code>sla</code> columns on <code>support_settings</code>; it ships with the store).
-        Apply the migration before you deploy the updated code.
+        <code>hours</code> and <code>sla</code> columns on <code>support_settings</code>; it ships with the store) and{" "}
+        <code>0016_library.sql</code> for <Link href="/docs/library">saved replies, macros, tags and fields</Link> (the{" "}
+        <code>support_saved_replies</code>, <code>support_macros</code>, <code>support_ticket_tags</code>,{" "}
+        <code>support_fields</code> and <code>support_field_values</code> tables, and a <code>tags</code> column on{" "}
+        <code>support_settings</code>; it ships with the store). Apply the migration before you deploy the updated code.
       </p>
+
+      <H2 id="library">Taking saved replies, macros, tags and fields</H2>
+      <p>
+        Apply <code>0016_library.sql</code> and take the new core file <code>library.ts</code> (the <code>support</code>{" "}
+        item), with the updated <code>service.ts</code>, <code>roles.ts</code>, <code>audit.ts</code>, store and handler,
+        and <code>macros.tsx</code> and <code>library.tsx</code> with the updated screens. Everything starts empty, so
+        nothing changes until someone adds a saved reply, a macro, a tag or a field. Until the migration runs, the
+        library reads as empty and each read that failed is logged. Check these:
+      </p>
+      <ul>
+        <li>
+          <strong>Your own <code>SupportStore</code>.</strong> Add the methods under &quot;Saved replies, macros, tags and custom fields&quot; in{" "}
+          <code>store.ts</code> (saved replies, macros, the team&apos;s tags, ticket tags, fields and their values,{" "}
+          <code>libraryCounts</code>), and the <code>tag</code> and <code>field</code> filters on{" "}
+          <code>listTickets</code>.
+        </li>
+        <li>
+          <strong>Your permissions.</strong> Two new ones, <code>tag</code> (admins and agents) and{" "}
+          <code>library</code> (admins). If you override <code>permissions</code>, decide who gets them.
+        </li>
+        <li>
+          <strong>Your API, if you don&apos;t use <code>createSupportHandler</code>.</strong> Add routes for the methods
+          your screens use (see <Link href="/docs/library#methods">Methods</Link>), each with the signed-in agent&apos;s
+          id, and pass <code>tag</code> and <code>field</code> through to <code>listTickets</code>.
+        </li>
+        <li>
+          <strong>Your screens.</strong> Add a page with <code>SupportLibrary</code> (the starter&apos;s is{" "}
+          <code>/inbox/library</code>). <code>createSupportClient</code> has the new methods.
+        </li>
+      </ul>
 
       <H2 id="slas">Taking SLAs and business hours</H2>
       <p>
