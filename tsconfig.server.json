@@ -13,6 +13,7 @@
     "incremental": false
   },
   "include": [
-    "registry/support"
+    "registry/support",
+    "registry/email-templates"
   ]
 }

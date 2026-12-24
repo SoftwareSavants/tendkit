@@ -844,6 +844,165 @@
       ]
     },
     {
+      "name": "email-templates",
+      "type": "registry:item",
+      "title": "Email templates",
+      "description": "Emails your team writes from blocks and your app sends: the checks, the renderer (HTML and plain text), the service and its API route. Works without the support inbox.",
+      "files": [
+        {
+          "path": "registry/email-templates/blocks.ts",
+          "type": "registry:file",
+          "target": "lib/email-templates/blocks.ts"
+        },
+        {
+          "path": "registry/email-templates/render.ts",
+          "type": "registry:file",
+          "target": "lib/email-templates/render.ts"
+        },
+        {
+          "path": "registry/email-templates/store.ts",
+          "type": "registry:file",
+          "target": "lib/email-templates/store.ts"
+        },
+        {
+          "path": "registry/email-templates/service.ts",
+          "type": "registry:file",
+          "target": "lib/email-templates/service.ts"
+        },
+        {
+          "path": "registry/email-templates/handler.ts",
+          "type": "registry:file",
+          "target": "lib/email-templates/handler.ts"
+        },
+        {
+          "path": "registry/email-templates/starters.ts",
+          "type": "registry:file",
+          "target": "lib/email-templates/starters.ts"
+        }
+      ]
+    },
+    {
+      "name": "email-templates-postgres",
+      "type": "registry:item",
+      "title": "Email templates store for Postgres",
+      "description": "Drizzle schema, migration and store for the email templates on Postgres.",
+      "dependencies": [
+        "drizzle-orm@^0.45"
+      ],
+      "registryDependencies": [
+        "https://tendkit.softwaresavants.dev/r/email-templates.json"
+      ],
+      "files": [
+        {
+          "path": "registry/email-templates/postgres/schema.ts",
+          "type": "registry:file",
+          "target": "lib/email-templates/postgres/schema.ts"
+        },
+        {
+          "path": "registry/email-templates/postgres/store.ts",
+          "type": "registry:file",
+          "target": "lib/email-templates/postgres/store.ts"
+        },
+        {
+          "path": "registry/email-templates/postgres/migrations/0000_email_templates.sql",
+          "type": "registry:file",
+          "target": "lib/email-templates/postgres/0000_email_templates.sql"
+        }
+      ]
+    },
+    {
+      "name": "email-templates-d1",
+      "type": "registry:item",
+      "title": "Email templates store for SQLite / Cloudflare D1",
+      "description": "Drizzle schema, migration and store for the email templates on SQLite and Cloudflare D1.",
+      "dependencies": [
+        "drizzle-orm@^0.45"
+      ],
+      "registryDependencies": [
+        "https://tendkit.softwaresavants.dev/r/email-templates.json"
+      ],
+      "files": [
+        {
+          "path": "registry/email-templates/d1/schema.ts",
+          "type": "registry:file",
+          "target": "lib/email-templates/d1/schema.ts"
+        },
+        {
+          "path": "registry/email-templates/d1/store.ts",
+          "type": "registry:file",
+          "target": "lib/email-templates/d1/store.ts"
+        },
+        {
+          "path": "registry/email-templates/d1/migrations/0000_email_templates.sql",
+          "type": "registry:file",
+          "target": "lib/email-templates/d1/0000_email_templates.sql"
+        }
+      ]
+    },
+    {
+      "name": "email-templates-ui",
+      "type": "registry:item",
+      "title": "Email template screens",
+      "description": "The template list and the block editor with a live preview, built on your shadcn components, in English, French and Arabic.",
+      "dependencies": [
+        "@tanstack/react-query@^5",
+        "lucide-react"
+      ],
+      "registryDependencies": [
+        "button",
+        "input",
+        "textarea",
+        "select",
+        "dialog",
+        "dropdown-menu",
+        "skeleton",
+        "switch",
+        "https://tendkit.softwaresavants.dev/r/email-templates.json"
+      ],
+      "files": [
+        {
+          "path": "registry/email-templates-ui/client.ts",
+          "type": "registry:file",
+          "target": "components/email-templates/client.ts"
+        },
+        {
+          "path": "registry/email-templates-ui/provider.tsx",
+          "type": "registry:file",
+          "target": "components/email-templates/provider.tsx"
+        },
+        {
+          "path": "registry/email-templates-ui/email-preview.tsx",
+          "type": "registry:file",
+          "target": "components/email-templates/email-preview.tsx"
+        },
+        {
+          "path": "registry/email-templates-ui/email-template-editor.tsx",
+          "type": "registry:file",
+          "target": "components/email-templates/email-template-editor.tsx"
+        },
+        {
+          "path": "registry/email-templates-ui/email-templates.tsx",
+          "type": "registry:file",
+          "target": "components/email-templates/email-templates.tsx"
+        },
+        {
+          "path": "registry/email-templates-ui/messages/en.json",
+          "type": "registry:file",
+          "target": "components/email-templates/messages/en.json"
+        },
+        {
+          "path": "registry/email-templates-ui/messages/fr.json",
+          "type": "registry:file",
+          "target": "components/email-templates/messages/fr.json"
+        },
+        {
+          "path": "registry/email-templates-ui/messages/ar.json",
+          "type": "registry:file",
+          "target": "components/email-templates/messages/ar.json"
+        }
+      ]
+    },
+    {
       "name": "starter",
       "type": "registry:item",
       "title": "Starter",
