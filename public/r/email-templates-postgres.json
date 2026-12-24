@@ -1,0 +1,33 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "email-templates-postgres",
+  "title": "Email templates store for Postgres",
+  "description": "Drizzle schema, migration and store for the email templates on Postgres.",
+  "dependencies": [
+    "drizzle-orm@^0.45"
+  ],
+  "registryDependencies": [
+    "https://tendkit.softwaresavants.dev/r/email-templates.json"
+  ],
+  "files": [
+    {
+      "path": "registry/email-templates/postgres/schema.ts",
+      "content": "import { jsonb, pgTable, text, timestamp, uuid } from \"drizzle-orm/pg-core\";\nimport type { EmailBlock, EmailStyle } from \"../blocks\";\n\n/** Email templates. `created_by` and `updated_by` are your own user ids, as text. */\nexport const emailTemplates = pgTable(\"email_templates\", {\n  id: uuid(\"id\").primaryKey().defaultRandom(),\n  name: text(\"name\").notNull(),\n  subject: text(\"subject\").notNull(),\n  preview: text(\"preview\").notNull().default(\"\"),\n  lang: text(\"lang\").notNull(),\n  style: text(\"style\").$type<EmailStyle>().notNull(),\n  blocks: jsonb(\"blocks\").$type<EmailBlock[]>().notNull(),\n  createdBy: text(\"created_by\"),\n  updatedBy: text(\"updated_by\"),\n  createdAt: timestamp(\"created_at\", { withTimezone: true }).notNull().defaultNow(),\n  updatedAt: timestamp(\"updated_at\", { withTimezone: true }).notNull().defaultNow(),\n});\n",
+      "type": "registry:file",
+      "target": "lib/email-templates/postgres/schema.ts"
+    },
+    {
+      "path": "registry/email-templates/postgres/store.ts",
+      "content": "import { asc, count, desc, eq } from \"drizzle-orm\";\nimport type { PgDatabase, PgQueryResultHKT } from \"drizzle-orm/pg-core\";\nimport type { EmailTemplateStore } from \"../store\";\nimport { emailTemplates } from \"./schema\";\n\n// Any Drizzle Postgres database: postgres-js, node-postgres, Neon, PGlite, …\n// eslint-disable-next-line @typescript-eslint/no-explicit-any\ntype Db = PgDatabase<PgQueryResultHKT, any, any>;\n\nexport function createPostgresEmailTemplateStore(db: Db): EmailTemplateStore {\n  return {\n    async list() {\n      return db.select().from(emailTemplates).orderBy(desc(emailTemplates.updatedAt), asc(emailTemplates.id));\n    },\n\n    async get(id) {\n      const [row] = await db.select().from(emailTemplates).where(eq(emailTemplates.id, id)).limit(1);\n      return row ?? null;\n    },\n\n    async count() {\n      const [row] = await db.select({ total: count() }).from(emailTemplates);\n      return row?.total ?? 0;\n    },\n\n    async insert(input, by, at) {\n      const [row] = await db.insert(emailTemplates).values({ ...input, createdBy: by, updatedBy: by, createdAt: at, updatedAt: at }).returning();\n      return row!;\n    },\n\n    async update(id, input, by, at) {\n      const [row] = await db.update(emailTemplates).set({ ...input, updatedBy: by, updatedAt: at }).where(eq(emailTemplates.id, id)).returning();\n      return row ?? null;\n    },\n\n    async delete(id) {\n      const rows = await db.delete(emailTemplates).where(eq(emailTemplates.id, id)).returning({ id: emailTemplates.id });\n      return rows.length > 0;\n    },\n  };\n}\n",
+      "type": "registry:file",
+      "target": "lib/email-templates/postgres/store.ts"
+    },
+    {
+      "path": "registry/email-templates/postgres/migrations/0000_email_templates.sql",
+      "content": "CREATE TABLE \"email_templates\" (\n\t\"id\" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,\n\t\"name\" text NOT NULL,\n\t\"subject\" text NOT NULL,\n\t\"preview\" text DEFAULT '' NOT NULL,\n\t\"lang\" text NOT NULL,\n\t\"style\" text NOT NULL,\n\t\"blocks\" jsonb NOT NULL,\n\t\"created_by\" text,\n\t\"updated_by\" text,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"updated_at\" timestamp with time zone DEFAULT now() NOT NULL\n);\n",
+      "type": "registry:file",
+      "target": "lib/email-templates/postgres/0000_email_templates.sql"
+    }
+  ],
+  "type": "registry:item"
+}

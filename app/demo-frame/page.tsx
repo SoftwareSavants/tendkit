@@ -11,6 +11,9 @@ import { SupportRequest, SupportRequests } from "@/registry/support-ui/support-r
 import { SupportWorkspace } from "@/registry/support-ui/support-workspace";
 import { SupportAiSettings } from "@/registry/support-ui/support-ai-settings";
 import { SupportLibrary } from "@/registry/support-ui/library";
+import { EmailTemplates } from "@/registry/email-templates-ui/email-templates";
+import { EmailTemplatesProvider } from "@/registry/email-templates-ui/provider";
+import { createDemoTemplatesClient } from "@/site/demo/templates-client";
 import { VIEWER, createDemoClients, demoSignal } from "@/site/demo-client";
 import { AccountPanel } from "@/site/demo/account-panel";
 import { AgentShell, CustomerShell } from "@/site/demo/app-shell";
@@ -39,6 +42,8 @@ function App() {
       void queryClient.invalidateQueries({ queryKey: ["support-portal"] });
     })
   );
+
+  const [templatesClient] = useState(createDemoTemplatesClient);
 
   const screen: Screen = params.get("screen") === "portal" ? "portal" : params.get("screen") === "insights" ? "insights" : params.has("ticket") ? "ticket" : "inbox";
 
@@ -73,6 +78,7 @@ function App() {
   const ticketId = params.get("ticket");
   const aiSettings = params.get("screen") === "ai";
   const library = params.get("screen") === "library";
+  const templates = params.get("screen") === "templates";
   const insights = screen === "insights";
   return (
     <SupportProvider
@@ -84,7 +90,7 @@ function App() {
       responseTargetMinutes={settings.responseTargetMinutes}
       customerPanel={settings.accountPanel ? (detail) => (detail.customer ? <AccountPanel detail={detail} /> : null) : undefined}
     >
-      <AgentShell title={insights ? "Insights" : aiSettings ? "AI" : library ? "Library" : ticketId ? "Ticket" : "Inbox"}>
+      <AgentShell title={insights ? "Insights" : aiSettings ? "AI" : library ? "Library" : templates ? "Email templates" : ticketId ? "Ticket" : "Inbox"}>
         {insights ? (
           <div className="space-y-5">
             <h1 className="text-2xl font-semibold tracking-tight">Insights</h1>
@@ -94,6 +100,13 @@ function App() {
           <div className="space-y-5">
             <h1 className="text-2xl font-semibold tracking-tight">Library</h1>
             <SupportLibrary />
+          </div>
+        ) : templates ? (
+          <div className="space-y-5">
+            <h1 className="text-2xl font-semibold tracking-tight">Email templates</h1>
+            <EmailTemplatesProvider client={templatesClient}>
+              <EmailTemplates />
+            </EmailTemplatesProvider>
           </div>
         ) : aiSettings ? (
           <div className="space-y-5">

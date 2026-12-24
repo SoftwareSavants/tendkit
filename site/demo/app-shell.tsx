@@ -24,6 +24,7 @@ import {
   UserX,
   Users,
   BookText,
+  Mail,
 } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -130,7 +131,8 @@ export function AgentShell({ children, title }: { children: React.ReactNode; tit
   const onAi = params.get("screen") === "ai";
   const onInsights = params.get("screen") === "insights";
   const onLibrary = params.get("screen") === "library";
-  const onTicket = params.has("ticket") || onAi || onInsights || onLibrary;
+  const onTemplates = params.get("screen") === "templates";
+  const onTicket = params.has("ticket") || onAi || onInsights || onLibrary || onTemplates;
   const view = (s: string, a?: string) => !onTicket && status === s && (a ? assignee === a : !assignee);
   const c = counts.data;
 
@@ -165,6 +167,7 @@ export function AgentShell({ children, title }: { children: React.ReactNode; tit
             title: "Workspace",
             items: [
               { label: "Customers", href: "#", icon: Users, active: false },
+              { label: "Email templates", href: "/demo-frame?screen=templates", icon: Mail, active: onTemplates },
               { label: "Settings", href: "#", icon: Settings, active: false },
             ],
           },
@@ -172,7 +175,7 @@ export function AgentShell({ children, title }: { children: React.ReactNode; tit
         user={{ name: "Alex Chen", email: "alex@acme.com" }}
       />
       <div className="flex min-w-0 flex-1 flex-col">
-        <Header trail={["Support", title]} />
+        <Header trail={[onTemplates ? "Workspace" : "Support", title]} />
         <main className="flex-1 overflow-y-auto p-4 sm:p-6">{children}</main>
       </div>
     </div>
