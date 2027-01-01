@@ -587,6 +587,8 @@ export type PortalMessage = {
 };
 
 const DAY = 86_400_000;
+/** What a customer can attach to one message in the portal. `files.tsx` tells them before they pick. */
+const PORTAL_FILES = { maxCount: 5, maxBytes: 10 * 1024 * 1024 };
 /** How long an alert's reply addresses work. */
 const AGENT_TOKEN_DAYS = 30;
 /** How long they're kept: until then, an agent who writes to an expired one is told. */
@@ -3283,20 +3285,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
   async function upload(input: UploadInput, via: Via) {
     await authorize(input.uploadedBy, input.ticketId ? "upload" : "start", via.context, via.actor);
     if (input.ticketId) await getTicketOrThrow(input.ticketId);
-    if (input.bytes.byteLength > maxAttachmentBytes) throw new SupportError("too_large", "This file is too large.");
-    const key = `${input.ticketId ?? "new"}/${crypto.randomUUID()}/${safeFilename(input.filename)}`;
-    await storage.put(key, input.bytes, input.contentType || "application/octet-stream");
-    const row = await store.insertAttachment({
-      ticketId: input.ticketId,
-      uploadedBy: input.uploadedBy,
-      messageId: null,
-      filename: input.filename,
-      contentType: input.contentType || "application/octet-stream",
-      size: input.bytes.byteLength,
-      storageKey: key,
-      contentId: null,
-      inline: false,
-    });
+    const row = await storeUpload(input, maxAttachmentBytes);
     await record({
       actor: via.actor,
       agentId: input.uploadedBy,
@@ -3308,6 +3297,24 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       context: via.context,
     });
     return row;
+  }
+
+  /** Keeps a file for a message that isn't written yet. */
+  async function storeUpload(input: UploadInput, maxBytes: number) {
+    if (input.bytes.byteLength > maxBytes) throw new SupportError("too_large", "This file is too large.");
+    const key = `${input.ticketId ?? "new"}/${crypto.randomUUID()}/${safeFilename(input.filename)}`;
+    await storage.put(key, input.bytes, input.contentType || "application/octet-stream");
+    return store.insertAttachment({
+      ticketId: input.ticketId,
+      uploadedBy: input.uploadedBy,
+      messageId: null,
+      filename: input.filename,
+      contentType: input.contentType || "application/octet-stream",
+      size: input.bytes.byteLength,
+      storageKey: key,
+      contentId: null,
+      inline: false,
+    });
   }
 
   // ----------------------------------------------------------------- reading
@@ -3622,6 +3629,19 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       };
     },
 
+    /**
+     * A file for a message the customer is still writing: pass its id to `create` or `reply`. Only
+     * the person who uploaded it can send it, so `userId` comes from your session.
+     */
+    async upload(input: { userId: string; filename: string; contentType: string; bytes: Uint8Array }) {
+      if (!input.userId) throw new SupportError("forbidden", "Sign in first.");
+      const { id, filename, contentType, size } = await storeUpload(
+        { ...input, ticketId: null, uploadedBy: input.userId },
+        Math.min(PORTAL_FILES.maxBytes, maxAttachmentBytes)
+      );
+      return { id, filename, contentType, size };
+    },
+
     /** A request written in your app. Replies go out by email on `portalChannelId`. */
     create: (input: PortalRequest) => createPortalTicket(input, null),
 
@@ -3662,14 +3682,25 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       return created;
     },
 
-    async reply(input: { ticketId: string; customerId: string; userId: string; email: string; name: string | null; onlyOwn?: boolean; text: string }) {
+    async reply(input: {
+      ticketId: string;
+      customerId: string;
+      userId: string;
+      email: string;
+      name: string | null;
+      onlyOwn?: boolean;
+      text: string;
+      /** From `portal.upload`. */
+      attachmentIds?: string[];
+    }) {
       const ticket = await portalTicket({ ...input, userId: input.onlyOwn ? input.userId : null });
       const text = input.text.trim();
       if (!text) throw new SupportError("invalid", "Write a message first.");
+      const attachments = await portalFiles(input);
       const at = now();
-      const message = (await store.insertMessage(
-        portalMessage(ticket.id, ticket.channelId, input.userId, input.email, input.name, ticket.subject, text, at)
-      ))!;
+      const message = await store.transaction((tx) =>
+        insertPortalMessage(tx, portalMessage(ticket.id, ticket.channelId, input.userId, input.email, input.name, ticket.subject, text, at), attachments)
+      );
       const reopened = ticket.status === "solved";
       const updated = await store.updateTicket(ticket.id, {
         status: "open",
@@ -3685,12 +3716,35 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       await store.markRead(ticket.id, input.userId, at);
       await trackSla(ticket.id);
       const contact = (await store.getContact(ticket.contactId))!;
-      await customerWrote("ticket.customer_replied", updated, { ...message, attachments: [] }, contact);
+      await customerWrote("ticket.customer_replied", updated, message, contact);
       return { id: message.id };
     },
   };
 
-  type PortalRequest = { customerId: string; userId: string; email: string; name: string | null; locale?: string | null; subject: string; text: string };
+  type PortalRequest = {
+    customerId: string;
+    userId: string;
+    email: string;
+    name: string | null;
+    locale?: string | null;
+    subject: string;
+    text: string;
+    /** From `portal.upload`. */
+    attachmentIds?: string[];
+  };
+
+  /** What a customer attached to a message: their own uploads, none of them sent before. */
+  async function portalFiles({ userId, attachmentIds }: { userId: string; attachmentIds?: string[] }) {
+    const ids = [...new Set(attachmentIds ?? [])];
+    if (ids.length > PORTAL_FILES.maxCount) throw new SupportError("invalid", `A message can carry up to ${PORTAL_FILES.maxCount} files.`);
+    return loadUploads(null, ids, null, userId);
+  }
+
+  async function insertPortalMessage(tx: SupportStore, input: ReturnType<typeof portalMessage>, attachments: Attachment[]): Promise<Message> {
+    const message = (await tx.insertMessage(input))!;
+    await tx.linkAttachments(attachments.map((a) => a.id), message.id);
+    return { ...message, attachments };
+  }
 
   async function askEnabled() {
     if (!ai) return false;
@@ -3714,6 +3768,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       const subject = input.subject.trim();
       const text = input.text.trim();
       if (!subject || !text) throw new SupportError("invalid", "Add a subject and a message.");
+      const attachments = await portalFiles(input);
       const identity = normalizeIdentity("email", input.email);
       const existing = await store.findContactByIdentity(identity);
       const contact =
@@ -3742,7 +3797,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
           createdAt: at,
         });
         await tx.insertEvent({ ticketId: ticket.id, type: "created", actorId: input.userId, data: {}, createdAt: at });
-        const message = (await tx.insertMessage(portalMessage(ticket.id, ch.id, input.userId, input.email, input.name, subject, text, at)))!;
+        const message = await insertPortalMessage(tx, portalMessage(ticket.id, ch.id, input.userId, input.email, input.name, subject, text, at), attachments);
         const updated = await tx.updateTicket(ticket.id, {
           waitingSince: at,
           lastInboundAt: at,
@@ -3779,7 +3834,7 @@ export function createSupport<Ai extends AnyAiPlugin | undefined = undefined>(op
       });
       await trackSla(result.ticket.id);
       const fresh = (await store.getContact(contact.id))!;
-      await customerWrote("ticket.created", result.ticket, { ...result.message, attachments: [] }, fresh);
+      await customerWrote("ticket.created", result.ticket, result.message, fresh);
       return { id: result.ticket.id };
     }
   }

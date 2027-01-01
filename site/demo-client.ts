@@ -1273,7 +1273,7 @@ export function createDemoClients(onChange: () => void): { agent: SupportClient;
         authorId: by?.id ?? null,
         to: [{ address: value, name }],
         cc: kind === "email" ? (input.cc ?? []).filter((x) => !x.address.endsWith("@acme.com") && x.address.toLowerCase() !== value) : [],
-        attachments: (input.attachmentIds ?? []).flatMap((fileId) => s.files.get(fileId)?.info ?? []),
+        attachments: attached(input.attachmentIds),
       }),
     ]);
     s.events.set(id, [{ id: nextId("evt"), type: "ticket_started", actorId: by?.id ?? null, data: { to: value, ...data }, createdAt: at }]);
@@ -1286,6 +1286,7 @@ export function createDemoClients(onChange: () => void): { agent: SupportClient;
     s.files.set(info.id, { info, url: URL.createObjectURL(file) });
     return info;
   };
+  const attached = (ids: string[] = []) => ids.flatMap((fileId) => s.files.get(fileId)?.info ?? []);
 
   // Outreach. A kind earns sending on its own the way a topic earns Autopilot.
   const kindOf = (kind: string) => s.outreachKinds.find((k) => k.kind === kind);
@@ -2311,7 +2312,7 @@ export function createDemoClients(onChange: () => void): { agent: SupportClient;
   const mine = () => s.tickets.filter((t) => t.customerId === CUSTOMER.account && t.status !== "spam");
 
   /** A request from the portal. `note` is what a hand-off from the Ask box leaves for the agent. */
-  const request = (subject: string, text: string, note?: string) => {
+  const request = (subject: string, text: string, { note, attachmentIds }: { note?: string; attachmentIds?: string[] } = {}) => {
     const at = new Date();
     const id = nextId("tkt");
     s.tickets.push({
@@ -2329,7 +2330,7 @@ export function createDemoClients(onChange: () => void): { agent: SupportClient;
       answered: false,
     });
     s.messages.set(id, [
-      message({ kind: "inbound", text, createdAt: at, source: "portal", from: { address: CUSTOMER.email, name: CUSTOMER.name } }),
+      message({ kind: "inbound", text, createdAt: at, source: "portal", from: { address: CUSTOMER.email, name: CUSTOMER.name }, attachments: attached(attachmentIds) }),
       ...(note ? [message({ kind: "note", text: note, createdAt: new Date(+at + 1), source: "portal" })] : []),
     ]);
     s.events.set(id, []);
@@ -2401,7 +2402,7 @@ export function createDemoClients(onChange: () => void): { agent: SupportClient;
     async escalate({ sessionId, text }) {
       const session = s.asks.get(sessionId);
       if (!session?.turns.length) throw new Error("This conversation has ended. Send your question as a new request.");
-      const id = request(session.turns[0]!.question.slice(0, 200), text?.trim() || session.turns.at(-1)!.question, handoffNote(session.turns));
+      const id = request(session.turns[0]!.question.slice(0, 200), text?.trim() || session.turns.at(-1)!.question, { note: handoffNote(session.turns) });
       session.ticketId = id;
       return delay({ id });
     },
@@ -2421,14 +2422,19 @@ export function createDemoClients(onChange: () => void): { agent: SupportClient;
         }));
       return delay({ ticket: { id: t.id, subject: t.subject, status: t.status, createdAt: t.createdAt }, messages });
     },
-    async create({ subject, text }) {
-      return delay({ id: request(subject, text) });
+    async upload({ file }) {
+      return delay(keep(file));
     },
-    async reply({ ticketId, text }) {
+    async create({ subject, text, attachmentIds }) {
+      return delay({ id: request(subject, text, { attachmentIds }) });
+    },
+    async reply({ ticketId, text, attachmentIds }) {
       const t = mine().find((x) => x.id === ticketId);
       if (!t) throw new Error("This request doesn't exist.");
       const at = new Date();
-      s.messages.get(ticketId)!.push(message({ kind: "inbound", text, createdAt: at, source: "portal", from: { address: CUSTOMER.email, name: CUSTOMER.name } }));
+      s.messages.get(ticketId)!.push(
+        message({ kind: "inbound", text, createdAt: at, source: "portal", from: { address: CUSTOMER.email, name: CUSTOMER.name }, attachments: attached(attachmentIds) })
+      );
       if (t.status === "solved") s.events.get(ticketId)!.push({ id: nextId("evt"), type: "reopened", actorId: null, data: {}, createdAt: at });
       t.status = "open";
       t.waitingSince = t.waitingSince ?? at;

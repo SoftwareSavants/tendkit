@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ArrowLeft, Loader2, MessagesSquare } from "lucide-react";
+import { AlertCircle, ArrowLeft, Loader2, MessagesSquare, Paperclip } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePortal } from "./provider";
 import type { PortalTicket, TicketStatus } from "./client";
+import { AttachButton, UploadList, useUploads } from "./files";
 import { formatTimestamp, formatWhen, initials } from "./format";
 import { AttachmentChip, Kbd, MessageText, ScreenState, StatusIcon, useModKey } from "./parts";
 import { SupportAsk } from "./support-ask";
@@ -129,17 +130,20 @@ function NewRequestDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const queryClient = useQueryClient();
   const [subject, setSubject] = useState("");
   const [text, setText] = useState("");
+  const files = useUploads();
   const create = useMutation({
-    mutationFn: () => client.create({ subject, text }),
+    mutationFn: () => client.create({ subject, text, ...(files.ids.length && { attachmentIds: files.ids }) }),
     onSuccess: ({ id }) => {
       queryClient.invalidateQueries({ queryKey: ["support-portal"] });
       onOpenChange(false);
       setSubject("");
       setText("");
+      files.clear();
       router.push(requestHref(id));
     },
   });
-  const ready = subject.trim() && text.trim() && !create.isPending;
+  const ready = subject.trim() && text.trim() && !files.isUploading && !create.isPending;
+  const error = create.error ? t("errors.send") : files.problem;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -162,7 +166,16 @@ function NewRequestDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             <span className="text-sm font-medium">{t("portal.message")}</span>
             <Textarea value={text} dir="auto" maxLength={10_000} onChange={(e) => setText(e.target.value)} className="min-h-36" />
           </label>
-          {create.error && <p className="text-sm text-destructive">{t("errors.send")}</p>}
+          <UploadList files={files} />
+          <AttachButton files={files} disabled={create.isPending} variant="outline" size="sm">
+            <Paperclip className="size-4" />
+            {t("composer.attach")}
+          </AttachButton>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               {t("actions.cancel")}
@@ -178,20 +191,18 @@ function NewRequestDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   );
 }
 
+function useRequest(id: string) {
+  const { client } = usePortal();
+  return useQuery({ queryKey: ["support-portal", "request", id], queryFn: () => client.get(id), refetchInterval: 20_000 });
+}
+
 /** One request: the conversation and a reply box. */
 export function SupportRequest({ id }: { id: string }) {
-  const { client, t, locale, listHref } = usePortal();
-  const queryClient = useQueryClient();
-  const [text, setText] = useState("");
-  const mod = useModKey();
-  const request = useQuery({ queryKey: ["support-portal", "request", id], queryFn: () => client.get(id), refetchInterval: 20_000 });
-  const reply = useMutation({
-    mutationFn: () => client.reply({ ticketId: id, text }),
-    onSuccess: () => setText(""),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["support-portal"] }),
-  });
+  const { t, listHref } = usePortal();
+  const request = useRequest(id);
 
-  if (request.error) {
+  // Once it's open, a refresh that fails changes nothing: a reply may be half written.
+  if (request.error && !request.data) {
     return (
       <div className="mx-auto max-w-3xl rounded-lg border bg-card">
         <ScreenState
@@ -218,10 +229,7 @@ export function SupportRequest({ id }: { id: string }) {
       </div>
     );
   }
-  const { ticket, messages } = request.data;
-  const send = () => {
-    if (text.trim() && !reply.isPending) reply.mutate();
-  };
+  const { ticket } = request.data;
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -238,9 +246,34 @@ export function SupportRequest({ id }: { id: string }) {
         </h1>
         <PortalStatus status={ticket.status} />
       </div>
+      <RequestThread id={id} />
+    </div>
+  );
+}
 
+/** Whose turn it is in a request, for a page of yours that shows `RequestThread` under its own title. */
+export function RequestStatus({ id }: { id: string }) {
+  const { data } = useRequest(id);
+  return data ? <PortalStatus status={data.ticket.status} /> : null;
+}
+
+/** What was said in a request, and the box to reply. */
+export function RequestThread({ id }: { id: string }) {
+  const { client, t, locale } = usePortal();
+  const { data, error } = useRequest(id);
+  if (!data && error) {
+    return (
+      <div className="rounded-lg border bg-card">
+        <ScreenState icon={AlertCircle} title={t("portal.notFound")} />
+      </div>
+    );
+  }
+  if (!data) return <Skeleton className="h-48 rounded-lg" />;
+
+  return (
+    <div className="space-y-5">
       <ol className="divide-y overflow-hidden rounded-lg border bg-card">
-        {messages.map((message) => {
+        {data.messages.map((message) => {
           const author = message.kind === "inbound" ? message.author ?? t("portal.you") : message.author ?? t("portal.team");
           return (
             <li key={message.id}>
@@ -275,40 +308,77 @@ export function SupportRequest({ id }: { id: string }) {
           );
         })}
       </ol>
-
-      <form
-        className="rounded-lg border bg-card shadow-xs transition-[border-color,box-shadow] duration-200 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send();
-        }}
-      >
-        <Textarea
-          value={text}
-          dir="auto"
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              send();
-            }
-          }}
-          placeholder={t("portal.replyPlaceholder")}
-          aria-label={t("portal.replyPlaceholder")}
-          className="min-h-28 resize-y rounded-none border-0 bg-transparent px-4 py-3 leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent"
-        />
-        <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2">
-          <p className="ps-1 text-xs text-muted-foreground">{reply.error ? <span className="text-destructive">{t("errors.send")}</span> : t("portal.emailNote")}</p>
-          <Button type="submit" size="sm" disabled={!text.trim() || reply.isPending} className="gap-2">
-            {reply.isPending && <Loader2 className="size-4 animate-spin" />}
-            {t("portal.send")}
-            <span aria-hidden dir="ltr" className="-me-1 hidden items-center gap-0.5 sm:inline-flex">
-              <Kbd className="h-4 min-w-4 border-primary-foreground/20 bg-primary-foreground/10 px-0.5 text-[10px] text-primary-foreground/80">{mod}</Kbd>
-              <Kbd className="h-4 min-w-4 border-primary-foreground/20 bg-primary-foreground/10 px-0.5 text-[10px] text-primary-foreground/80">{"\u21b5"}</Kbd>
-            </span>
-          </Button>
-        </div>
-      </form>
+      <ReplyBox ticketId={id} />
     </div>
+  );
+}
+
+function ReplyBox({ ticketId }: { ticketId: string }) {
+  const { client, t } = usePortal();
+  const queryClient = useQueryClient();
+  const [text, setText] = useState("");
+  const files = useUploads();
+  const mod = useModKey();
+  const reply = useMutation({
+    mutationFn: () => client.reply({ ticketId, text, ...(files.ids.length && { attachmentIds: files.ids }) }),
+    onSuccess: () => {
+      setText("");
+      files.clear();
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["support-portal"] }),
+  });
+  const ready = Boolean(text.trim()) && !files.isUploading && !reply.isPending;
+  const send = () => {
+    if (ready) reply.mutate();
+  };
+  const error = reply.error ? t("errors.send") : files.problem;
+
+  return (
+    <form
+      className="rounded-lg border bg-card shadow-xs transition-[border-color,box-shadow] duration-200 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <Textarea
+        value={text}
+        // Empty, it follows the page, so the placeholder starts where the language does.
+        dir={text ? "auto" : undefined}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            send();
+          }
+        }}
+        placeholder={t("portal.replyPlaceholder")}
+        aria-label={t("portal.replyPlaceholder")}
+        className="min-h-28 resize-y rounded-none border-0 bg-transparent px-4 py-3 leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent"
+      />
+      {files.uploads.length > 0 && (
+        <div className="px-4 pb-2">
+          <UploadList files={files} />
+        </div>
+      )}
+      <div className="flex items-center justify-between gap-2 px-2 pt-1 pb-2">
+        <div className="flex min-w-0 items-center gap-1">
+          <AttachButton files={files} disabled={reply.isPending} variant="ghost" size="icon" className="size-8 text-muted-foreground hover:text-foreground" aria-label={t("composer.attach")} title={t("composer.attach")}>
+            <Paperclip className="size-4" />
+          </AttachButton>
+          <p role={error ? "alert" : undefined} className={cn("text-xs", error ? "text-destructive" : "text-muted-foreground", !client.upload && "ps-2")}>
+            {error ?? t("portal.emailNote")}
+          </p>
+        </div>
+        <Button type="submit" size="sm" disabled={!ready} className="gap-2">
+          {reply.isPending && <Loader2 className="size-4 animate-spin" />}
+          {t("portal.send")}
+          <span aria-hidden dir="ltr" className="-me-1 hidden items-center gap-0.5 sm:inline-flex">
+            <Kbd className="h-4 min-w-4 border-primary-foreground/20 bg-primary-foreground/10 px-0.5 text-[10px] text-primary-foreground/80">{mod}</Kbd>
+            <Kbd className="h-4 min-w-4 border-primary-foreground/20 bg-primary-foreground/10 px-0.5 text-[10px] text-primary-foreground/80">{"\u21b5"}</Kbd>
+          </span>
+        </Button>
+      </div>
+    </form>
   );
 }

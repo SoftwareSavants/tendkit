@@ -148,10 +148,15 @@ await step("a changed download link is refused", async () => {
   assert.equal((await fetch(tampered)).status, 404);
 });
 
-await step("the customer replies and the ticket reopens", async () => {
-  await ok("portal/reply", { ticketId, text: "Got it, thank you." }, customerCookie);
+await step("the customer replies with a file and the ticket reopens", async () => {
+  const form = new FormData();
+  form.append("file", new Blob([file], { type: "text/plain" }), "signed-1042.txt");
+  const signed = await ok("portal/upload", form, customerCookie);
+  await ok("portal/reply", { ticketId, text: "Got it, thank you. Here is my signed copy.", attachmentIds: [signed.id] }, customerCookie);
   const detail = await ok("agent/getTicket", { id: ticketId }, agentCookie);
   assert.equal(detail.ticket.status, "open");
+  const last = detail.timeline.filter((entry) => entry.type === "message").at(-1).message;
+  assert.deepEqual(last.attachments.map((each) => each.filename), ["signed-1042.txt"]);
 });
 
 await step("cron runs with its secret, and only with it", async () => {

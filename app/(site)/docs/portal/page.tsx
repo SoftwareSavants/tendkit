@@ -38,6 +38,9 @@ const access = { customerId: user.accountId, userId: user.isAccountAdmin ? null 
 await s.portal.list({ ...access, readerId: user.id });
 await s.portal.get({ ticketId, ...access, readerId: user.id });
 
+// A file for a message they're still writing. Only the person who uploaded it can send it.
+const file = await s.portal.upload({ userId: user.id, filename, contentType, bytes });
+
 // Open a request: becomes a ticket on portalChannelId; replies also go out by email.
 await s.portal.create({
   customerId: user.accountId,
@@ -47,9 +50,10 @@ await s.portal.create({
   locale: user.locale,
   subject,
   text,
+  attachmentIds: [file.id],
 });
 
-// Reply from the portal.
+// Reply from the portal, with attachmentIds the same way.
 await s.portal.reply({ ticketId, customerId: user.accountId, userId: user.id, onlyOwn: !user.isAccountAdmin, email: user.email, name: user.name, text });`;
 
 const PAGES = `"use client";
@@ -71,6 +75,7 @@ export default function Portal() {
         { id: "how-it-works", title: "How it works" },
         { id: "api", title: "API" },
         { id: "screens", title: "Screens" },
+        { id: "files", title: "Files" },
         { id: "ask", title: "The Ask box" },
         { id: "access", title: "Who sees what" },
       ]}
@@ -96,12 +101,30 @@ export default function Portal() {
       <Code title="app/support" lang="tsx" code={PAGES} />
       <Props
         rows={[
-          { name: "client", type: "SupportPortalClient", required: true, description: "createSupportPortalClient(), or your own: list, get, create, reply and attachmentUrl, and optionally ask, rateAnswer and escalate for the Ask box." },
+          { name: "client", type: "SupportPortalClient", required: true, description: "createSupportPortalClient(), or your own: list, get, create, reply and attachmentUrl, and optionally upload for files, and ask, rateAnswer and escalate for the Ask box." },
           { name: "listHref", type: "string", required: true, description: "The requests list." },
           { name: "requestHref", type: "(id) => string", required: true, description: "One request." },
           { name: "t / locale", type: "", description: "As for the agent screens." },
         ]}
       />
+      <p>
+        To show one request inside a page of your own, under your own title, use <code>RequestThread</code> (the
+        conversation and the reply box) and <code>RequestStatus</code> (whose turn it is) in place of{" "}
+        <code>SupportRequest</code>.
+      </p>
+
+      <H2 id="files">Files</H2>
+      <p>
+        Customers can attach files to a new request and to a reply: up to 5 to a message, each up to 10 MB, or your{" "}
+        <code>maxAttachmentBytes</code> when it is lower. A file uploads as soon as it is picked, and your team gets it
+        on the ticket like one that came by email. Until it is sent, only the person who uploaded it can send it, and
+        nobody can open it from the portal.
+      </p>
+      <p>
+        The attach buttons show when the portal client has <code>upload</code>, and{" "}
+        <code>createSupportPortalClient</code> does. On your own API, back it with <code>support.portal.upload</code>{" "}
+        and the <code>userId</code> from your session, or leave it out and the portal takes text only.
+      </p>
 
       <H2 id="ask">The Ask box</H2>
       <p>

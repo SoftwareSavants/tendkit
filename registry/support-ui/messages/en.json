@@ -557,6 +557,7 @@
         "stopped": "Autopilot is stopped",
         "unknown_customer": "the sender isn't linked to a customer",
         "channel": "it doesn't answer on this channel",
+        "not_allowed": "this customer is kept for a person",
         "asked_for_human": "the customer asked for a person",
         "not_helped": "the customer says the last reply didn't help",
         "mood": "the customer sounds upset",
@@ -653,6 +654,11 @@
     "team": "Support",
     "replyPlaceholder": "Write a reply…",
     "emailNote": "We'll also email you when we reply.",
+    "files": {
+      "tooMany": "Up to {count} files per message. {name} wasn't added.",
+      "tooLarge": "{name} is over {size}.",
+      "failed": "Couldn't upload {name}. Try again."
+    },
     "ask": {
       "label": "Ask a question",
       "placeholder": "When will my payout arrive?",

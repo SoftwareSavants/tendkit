@@ -953,9 +953,11 @@ export interface SupportPortalClient {
   /** `ask`: `support.portal.list` says whether your team switched instant answers on. */
   list(): Promise<{ items: PortalTicket[]; total: number; ask?: boolean }>;
   get(id: string): Promise<{ ticket: { id: string; subject: string | null; status: TicketStatus; createdAt: DateLike }; messages: PortalMessage[] }>;
-  create(input: { subject: string; text: string }): Promise<{ id: string }>;
-  reply(input: { ticketId: string; text: string }): Promise<unknown>;
+  create(input: { subject: string; text: string; attachmentIds?: string[] }): Promise<{ id: string }>;
+  reply(input: { ticketId: string; text: string; attachmentIds?: string[] }): Promise<unknown>;
   attachmentUrl(input: { id: string }): Promise<string>;
+  /** `support.portal.upload`: a file for a message that isn't sent yet. Leave it off and customers can't attach files. */
+  upload?(input: { file: File }): Promise<FileInfo>;
   /*
    * The Ask box. Each calls `support.portal` on your server with the signed-in customer's
    * `customerId` and `userId` from your session, never from the request. Leave them off and the

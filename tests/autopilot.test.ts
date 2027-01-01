@@ -302,6 +302,8 @@ describe("sending", () => {
     { block: "stopped", why: "the kill switch is on", before: (t) => t.support.ai.setAutopilot({ stopped: true, actorId: "agent_k" }) },
     { block: "unknown_customer", why: "the sender isn't linked to a customer", message: { from: "stranger@elsewhere.test" } },
     { block: "channel", why: "the channel isn't one Autopilot answers on", ai: { autopilot: { channels: ["whatsapp"] } } },
+    { block: "not_allowed", why: "your app keeps this customer for your team", ai: { autopilot: { allow: ({ customerId }) => customerId !== "cus_northwind" } } },
+    { block: "not_allowed", why: "your app couldn't say whether it may answer", ai: { autopilot: { allow: () => Promise.reject(new Error("database is down")) } } },
     { block: "asked_for_human", why: "the customer asked for a person", script: { triage: () => ({ ...CALM, asksForHuman: true }) } },
     { block: "not_helped", why: "the customer says the last reply didn't help", script: { triage: () => ({ ...CALM, notHelped: true }) } },
     { block: "mood", why: "the customer sounds angry", script: { triage: () => ({ ...CALM, mood: "angry" }) } },
@@ -423,6 +425,18 @@ describe("hold for review", () => {
     // A second scheduler finds nothing left to send.
     await t.support.runScheduled();
     expect(t.email.sent).toHaveLength(1);
+  });
+
+  it("doesn't send a held reply to a customer your app has taken away from it since", async () => {
+    let allowed = true;
+    const t = await trusted("hold", {}, { autopilot: { allow: async () => allowed } });
+    const ticketId = await t.ask();
+    expect((await t.detail(ticketId)).suggestion).toMatchObject({ autopilot: "held" });
+    allowed = false;
+    t.advance(10 * MINUTE);
+    await t.support.runScheduled();
+    expect(t.email.sent).toHaveLength(0);
+    expect((await t.detail(ticketId)).suggestion).toMatchObject({ status: "pending", autopilot: "cancelled", autopilotBlock: "not_allowed", text: SURE.text });
   });
 
   it("sends a held reply once, however many schedulers reach for it", async () => {

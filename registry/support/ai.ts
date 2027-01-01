@@ -275,6 +275,12 @@ export type AutopilotOptions = Partial<AutopilotConfig> & {
   /** The channels Autopilot may answer on, by id. Defaults to every email channel. */
   channels?: string[];
   /**
+   * Whether it may answer this ticket at all: false leaves it to your team. For customers a person
+   * should always answer, such as one whose account you suspended. Asked when the reply is drafted,
+   * and again when a held one is due.
+   */
+  allow?(ticket: Ticket): boolean | Promise<boolean>;
+  /**
    * What an Autopilot reply is signed with. It never signs as a person. The default is your
    * `fromName` and a line saying the reply was sent automatically and how to reach a person.
    * `false` for none: say it some other way if your customers must be told.
@@ -1360,6 +1366,16 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
     }
   }
 
+  /** Your app's say on a ticket. One that fails counts as a no: a person answers. */
+  async function pilotAllowed(ticket: Ticket) {
+    try {
+      return !pilot?.allow || (await pilot.allow(ticket));
+    } catch (error) {
+      ctx.log("error", "ai: autopilot.allow failed, so the reply waits for an agent", { ticketId: ticket.id, error: String(error) });
+      return false;
+    }
+  }
+
   /**
    * Whether a fresh draft goes out on its own. Null when the ticket's topic isn't on Autopilot:
    * an ordinary suggestion. Otherwise either how it will be sent, or the reason a person gets it.
@@ -1399,6 +1415,7 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
           stopped: Boolean(settings.autopilotStoppedAt),
           customerLinked: Boolean(ticket.customerId),
           channelAllowed: Boolean(channel) && (pilot.channels ? pilot.channels.includes(ticket.channelId) : channel!.kind === "email"),
+          allowed: await pilotAllowed(ticket),
           confident: draft.confident && !steered,
           sourced: draft.sourced,
           proposals: draft.actions.length,
@@ -1444,6 +1461,7 @@ function createEngine(options: SupportAiOptions, ctx: SupportAiContext) {
         awaitingReply(messages)?.id !== suggestion.basedOnMessageId ||
         messages.some((m) => m.kind === "note" && m.createdAt.getTime() > suggestion.createdAt.getTime());
       if (movedOn) return await leave("moved_on");
+      if (!(await pilotAllowed(ticket))) return await leave("not_allowed");
       if ((await store.countAutopilotSent(new Date(ctx.now().getTime() - 3_600_000))) >= pilot.maxPerHour) return await leave("hourly_cap");
 
       const message = await ctx.sendUnattended({ ticketId: ticket.id, text: suggestion.text, signature: signatureFor(suggestion.language) });

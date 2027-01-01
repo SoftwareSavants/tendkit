@@ -297,6 +297,7 @@ const AUTOPILOT = `supportAi({
     maxCustomerMessages: 3, // the customer's third message without a resolution goes to a person
     minLanguageDrafts: 5,   // drafts a language needs within the topic before it's answered alone
     // channels: ["email"],                         // channel ids; defaults to every email channel
+    // allow: async ({ customerId }) => !(await isSuspended(customerId)), // false leaves the ticket to your team
     // signature: ({ language }) => "Acme Support", // what an Autopilot reply signs with
     // canManage: (agentId) => isSupportLead(agentId),
   },
@@ -823,6 +824,11 @@ export default function Ai() {
         <li>The ticket&apos;s topic is on, and Autopilot isn&apos;t stopped.</li>
         <li>The ticket is linked to a customer. Unknown senders, contact forms and mail that failed authentication never are.</li>
         <li>The channel is allowed: every email channel by default, or the ids in <code>channels</code>.</li>
+        <li>
+          Your app allows it, when you set <code>allow(ticket)</code>: return false for a customer a person should always
+          answer, such as one whose account you suspended. It is asked again before a held reply goes out, and an error
+          counts as no.
+        </li>
         <li>
           The draft is confident and fully sourced: the model marked every statement as backed by a source, every
           source it cited exists, and at least one of them is an article, an approved answer, an account fact or a

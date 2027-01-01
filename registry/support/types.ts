@@ -346,6 +346,8 @@ export type AutopilotBlock =
   | "stopped"
   | "unknown_customer"
   | "channel"
+  /** Your app's `autopilot.allow` said no. */
+  | "not_allowed"
   | "asked_for_human"
   | "not_helped"
   | "mood"

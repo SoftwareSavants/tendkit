@@ -143,7 +143,7 @@ switch (action) {
 }`;
 
 const ASK_CLIENT = `export const portalClient: SupportPortalClient = {
-  // …list, get, create, reply, attachmentUrl
+  // …list, get, create, reply, upload, attachmentUrl
   ask: (input) => call("ask", input),
   rateAnswer: (input) => call("rateAnswer", input),
   escalate: (input) => call("escalate", input),

@@ -106,6 +106,7 @@ export function createSupportPortalClient(options: Pick<SupportClientOptions, "b
     get: (id) => portal("get", { id }),
     create: (input) => portal("create", input),
     reply: (input) => portal("reply", input),
+    upload: ({ file }) => portal("upload", form({ file })),
     attachmentUrl: async (input) => (await portal<{ url: string }>("attachmentUrl", input)).url,
     ask: (input) => portal("ask", input),
     rateAnswer: (input) => portal("rateAnswer", input),
