@@ -1099,7 +1099,18 @@ const portalMethods: Record<string, Method<PortalCall>> = {
   get: method(shape({ id: uuid }), (input, c) =>
     c.support.portal.get({ ticketId: input.id, customerId: c.who.customerId, userId: c.onlyUserId, readerId: c.who.userId })
   ),
-  create: method(shape({ subject: text(200), text: text(10_000) }), async (input, c) => {
+  upload: method(
+    shape({ file }),
+    async (input, c) =>
+      c.support.portal.upload({
+        userId: c.who.userId,
+        filename: nameOf(input.file),
+        contentType: input.file.type,
+        bytes: await bytesOf(input.file),
+      }),
+    "form"
+  ),
+  create: method(shape({ subject: text(200), text: text(10_000), attachmentIds: optional(list(uuid, 20)) }), async (input, c) => {
     const created = await c.support.portal.create({
       customerId: c.who.customerId,
       userId: c.who.userId,
@@ -1108,10 +1119,11 @@ const portalMethods: Record<string, Method<PortalCall>> = {
       locale: c.who.locale,
       subject: input.subject,
       text: input.text,
+      attachmentIds: input.attachmentIds,
     });
     return { id: created.id };
   }),
-  reply: method(shape({ ticketId: uuid, text: text(10_000) }), async (input, c) => {
+  reply: method(shape({ ticketId: uuid, text: text(10_000), attachmentIds: optional(list(uuid, 20)) }), async (input, c) => {
     const message = await c.support.portal.reply({
       ticketId: input.ticketId,
       customerId: c.who.customerId,
@@ -1120,6 +1132,7 @@ const portalMethods: Record<string, Method<PortalCall>> = {
       name: c.who.name,
       onlyOwn: c.onlyUserId !== null,
       text: input.text,
+      attachmentIds: input.attachmentIds,
     });
     return { id: message.id };
   }),

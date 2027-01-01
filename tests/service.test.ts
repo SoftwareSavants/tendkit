@@ -331,6 +331,75 @@ describe("customer portal", () => {
       "Request not found"
     );
   });
+
+  const emma = { customerId: "cus_northwind", userId: "usr_emma" };
+  const signedIn = { ...emma, email: "emma@northwind.test", name: "Emma" };
+  async function attaching() {
+    const t = await setup({ acknowledgement: undefined });
+    const upload = (filename: string, size = 4, userId = emma.userId) =>
+      t.support.portal.upload({ userId, filename, contentType: "image/png", bytes: new Uint8Array(size) });
+    const listed = async () => (await t.support.portal.list({ ...emma, readerId: "usr_emma" })).items;
+    return { ...t, upload, listed };
+  }
+
+  it("lets a customer attach files to a request and to a reply, and names them to the team", async () => {
+    const t = await attaching();
+    const photo = await t.upload("error.png", 9);
+    expect(photo).toEqual({ id: expect.any(String), filename: "error.png", contentType: "image/png", size: 9 });
+    const { id } = await t.support.portal.create({ ...signedIn, subject: "Payout error", text: "Here is what I see.", attachmentIds: [photo.id] });
+    const invoice = await t.upload("invoice.png");
+    await t.support.portal.reply({ ...signedIn, ticketId: id, text: "And the invoice.", attachmentIds: [invoice.id] });
+
+    const names = ({ attachments }: { attachments: { filename: string }[] }) => attachments.map((file) => file.filename);
+    const request = await t.support.portal.get({ ticketId: id, ...emma, readerId: "usr_emma" });
+    expect(request.messages.map(names)).toEqual([["error.png"], ["invoice.png"]]);
+    const { timeline } = await t.support.getTicket(id, "agent_a");
+    expect(timeline.flatMap((entry) => (entry.type === "message" ? [names(entry.message)] : []))).toEqual([["error.png"], ["invoice.png"]]);
+    expect(t.notifications.flatMap((n) => ("message" in n ? [[n.type, ...names(n.message)]] : []))).toEqual([
+      ["ticket.created", "error.png"],
+      ["ticket.customer_replied", "invoice.png"],
+    ]);
+    // Emma opens her own files, as the team does. Nobody from another customer can.
+    expect(await t.support.attachmentUrl(photo.id, emma)).toContain("error.png");
+    await expect(t.support.attachmentUrl(photo.id, { customerId: "cus_lumen", userId: "usr_lucas" })).rejects.toThrow("Attachment not found");
+  });
+
+  it("only sends files the same person uploaded and hasn't sent, and otherwise writes nothing", async () => {
+    const t = await attaching();
+    const { id } = await t.support.portal.create({ ...signedIn, subject: "Payout error", text: "Nothing attached yet." });
+    const mine = await t.upload("mine.png");
+    const colleagues = await t.upload("colleague.png", 4, "usr_yusuf");
+    const agents = await t.support.uploadAttachment({ ticketId: null, filename: "draft.png", contentType: "image/png", bytes: new Uint8Array(4), uploadedBy: "agent_a" });
+    const internal = await t.support.uploadAttachment({ ticketId: id, filename: "internal.png", contentType: "image/png", bytes: new Uint8Array(4), uploadedBy: "agent_a" });
+    for (const file of [colleagues, agents, internal, { id: crypto.randomUUID() }]) {
+      await expect(t.support.portal.create({ ...signedIn, subject: "Files", text: "See these.", attachmentIds: [mine.id, file.id] })).rejects.toThrow("Attachment not found");
+      await expect(t.support.portal.reply({ ...signedIn, ticketId: id, text: "See these.", attachmentIds: [mine.id, file.id] })).rejects.toThrow("Attachment not found");
+    }
+    expect(await t.listed()).toHaveLength(1);
+    expect((await t.support.portal.get({ ticketId: id, ...emma, readerId: "usr_emma" })).messages).toHaveLength(1);
+    // A file nobody sent yet opens for nobody on the customer's side.
+    await expect(t.support.attachmentUrl(mine.id, emma)).rejects.toThrow("Attachment not found");
+
+    await t.support.portal.reply({ ...signedIn, ticketId: id, text: "Just this one.", attachmentIds: [mine.id] });
+    await expect(t.support.portal.reply({ ...signedIn, ticketId: id, text: "Again.", attachmentIds: [mine.id] })).rejects.toThrow("Attachment not found");
+  });
+
+  it("takes 5 files of 10 MB in one message", async () => {
+    const t = await attaching();
+    const MB = 1024 * 1024;
+    await expect(t.upload("video.png", 10 * MB + 1)).rejects.toMatchObject({ code: "too_large", message: "This file is too large." });
+    expect(t.storage.files.size).toBe(0);
+    const files = [];
+    for (let i = 0; i < 6; i++) files.push((await t.upload(`${i}.png`)).id);
+    await expect(t.support.portal.create({ ...signedIn, subject: "Files", text: "All of them.", attachmentIds: files })).rejects.toMatchObject({
+      code: "invalid",
+      message: "A message can carry up to 5 files.",
+    });
+    expect(await t.listed()).toEqual([]);
+    // Named twice, a file still goes once.
+    const { id } = await t.support.portal.create({ ...signedIn, subject: "Files", text: "Five of them.", attachmentIds: [...files.slice(0, 5), files[0]!] });
+    expect((await t.support.portal.get({ ticketId: id, ...emma, readerId: "usr_emma" })).messages[0]!.attachments).toHaveLength(5);
+  });
 });
 
 describe("untrusted senders", () => {

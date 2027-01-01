@@ -749,6 +749,11 @@
           "target": "components/support/support-requests.tsx"
         },
         {
+          "path": "registry/support-ui/files.tsx",
+          "type": "registry:file",
+          "target": "components/support/files.tsx"
+        },
+        {
           "path": "registry/support-ui/messages/en.json",
           "type": "registry:file",
           "target": "components/support/messages/en.json"

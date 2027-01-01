@@ -220,7 +220,7 @@ export default function Service() {
           { name: "changeContact", type: "({ ticketId, address, actorId })", description: "Makes someone else the ticket's contact. Replies go to them, and they're matched to an account as usual." },
           { name: "uploadAttachment / attachmentUrl", type: "", description: "Agent uploads, and short-lived download links with access checks. uploadAttachment takes ticketId: null for a file that startTicket is about to send; only its uploader can send it." },
           { name: "searchCustomers / listAgents / markRead", type: "", description: "Pickers and read state per agent." },
-          { name: "portal.list / get / create / reply", type: "", description: <>The customer portal. See <Link href="/docs/portal">Customer portal</Link>.</> },
+          { name: "portal.list / get / create / reply / upload", type: "", description: <>The customer portal. See <Link href="/docs/portal">Customer portal</Link>.</> },
           { name: "portal.ask / rateAnswer / escalate", type: "", description: <>With AI: the portal&apos;s Ask box, its thumbs and its hand-off to a ticket. See <Link href="/docs/proactive#self-serve">Self-serve</Link>.</> },
           { name: "listAudit / exportAudit / getAuditSettings / updateAuditSettings", type: "", description: <>The audit log, for admins. See <Link href="/docs/roles#audit-log">Audit log</Link>.</> },
           { name: "access / recordRefusedSignIn", type: "", description: <>An agent&apos;s role and permissions, for your screens; and recording a signed-in person who isn&apos;t on the team. See <Link href="/docs/roles">Roles and audit log</Link>.</> },

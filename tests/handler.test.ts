@@ -103,6 +103,17 @@ describe("the clients over the route", () => {
     expect(await portal.attachmentUrl({ id: file.id })).toMatch(/^https:\/\/files\.test\/.+Invoice_1042\.pdf$/);
     await portal.reply({ ticketId, text: "Thanks, that's the one." });
     expect((await inbox.getTicket(ticketId)).ticket.status).toBe("open");
+
+    // Customers attach files too: to a reply, and to a new request.
+    const photo = await portal.upload!({ file: new File(["png"], "Card error.png", { type: "image/png" }) });
+    expect(photo).toEqual({ id: expect.any(String), filename: "Card error.png", contentType: "image/png", size: 3 });
+    await portal.reply({ ticketId, text: "The card is refused now.", attachmentIds: [photo.id] });
+    const scan = await portal.upload!({ file: new File(["pdf"], "scan.pdf", { type: "application/pdf" }) });
+    const created = await portal.create({ subject: "A second card", text: "Here is its contract.", attachmentIds: [scan.id] });
+    for (const [id, file] of [[ticketId, photo], [created.id, scan]] as const) {
+      const last = (await inbox.getTicket(id)).timeline.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])).at(-1)!;
+      expect(last.attachments).toMatchObject([{ id: file.id, filename: file.filename }]);
+    }
   });
 });
 
@@ -175,6 +186,16 @@ describe("security", () => {
     expect(await admin.attachmentUrl({ id: shared.id })).toContain("receipt.txt");
     await expect(admin.attachmentUrl({ id: internal.id })).rejects.toMatchObject({ status: 404 });
     await admin.reply({ ticketId, text: "Emma is away this week, I'm following up." });
+
+    // Nor can one send a file another uploaded: whose it is comes from the session.
+    const form = new FormData();
+    form.set("userId", "usr_yusuf");
+    form.set("uploadedBy", "usr_yusuf");
+    form.set("file", new File(["mine"], "mine.txt", { type: "text/plain" }));
+    const mine = await read(await app.handler(call("portal/upload", form, { as: "usr_emma" })));
+    await expect(admin.reply({ ticketId, text: "See this.", attachmentIds: [mine.body.id] })).rejects.toMatchObject({ status: 400, message: "Attachment not found." });
+    await emma.reply({ ticketId, text: "See this.", attachmentIds: [mine.body.id] });
+    expect((await app.handler(call("portal/upload", form, { as: null }))).status).toBe(401);
   });
 
   it("lets in only your support team, and the portal only signed-in customers", async () => {

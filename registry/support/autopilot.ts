@@ -203,6 +203,8 @@ export type AutopilotCheck = {
   stopped: boolean;
   customerLinked: boolean;
   channelAllowed: boolean;
+  /** Your app lets it answer this ticket (`autopilot.allow`). */
+  allowed: boolean;
   /** The model marked every statement as backed by a source. */
   confident: boolean;
   /** Every source it cited exists, and at least one is knowledge, an approved answer, an account fact or a lookup. */
@@ -225,6 +227,7 @@ export function autopilotBlock(check: AutopilotCheck, config: Pick<AutopilotConf
   if (check.stopped) return "stopped";
   if (!check.customerLinked) return "unknown_customer";
   if (!check.channelAllowed) return "channel";
+  if (!check.allowed) return "not_allowed";
   if (check.asksForHuman) return "asked_for_human";
   if (check.notHelped) return "not_helped";
   if (check.mood && config.blockMoods.includes(check.mood)) return "mood";
