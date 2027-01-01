@@ -26,6 +26,7 @@ Customer support you own. Tendkit is a shared inbox, tickets and a customer port
 | `support-handler` | One API route for the screens, the portal, webhooks, cron and file downloads, behind your own sign-in |
 | `support-ui` | Inbox, ticket, composer, insights and customer-portal screens, and the fetch clients that call the route (`components/support`) |
 | `support-alerts` | Alert emails for your team in English, French and Arabic, sent with Resend or your provider |
+| `email-templates`, `email-templates-ui`, `email-templates-postgres`, `email-templates-d1` | Optional, and works without the rest: a block editor with a live preview for the emails your team sends, and the renderer that turns a template into HTML and plain text |
 | `storage-disk`, `storage-s3`, `storage-supabase` | Where attachments live: a folder on your server, S3 and compatible stores (R2, MinIO), Supabase Storage |
 | `channel-resend`, `channel-microsoft365`, `channel-gmail`, `channel-smtp`, `channel-twilio`, `channel-whatsapp`, `channel-telegram`, `channel-api` | One adapter each |
 

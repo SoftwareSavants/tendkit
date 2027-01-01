@@ -60,6 +60,11 @@ jobs:
         working-directory: ${{ env.APP }}
         run: npx shadcn@latest add http://localhost:4100/r/starter.json
 
+      # Not part of the starter: type-checked and built with it below.
+      - name: Add the email templates
+        working-directory: ${{ env.APP }}
+        run: npx shadcn@latest add http://localhost:4100/r/email-templates-ui.json http://localhost:4100/r/email-templates-postgres.json
+
       - name: Type-check and build
         working-directory: ${{ env.APP }}
         run: npx next typegen && npx tsc --noEmit && npm run build

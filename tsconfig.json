@@ -29,6 +29,9 @@
         "./registry/starter/components/support/*",
         "./registry/support-ui/*"
       ],
+      "@/lib/email-templates/*": [
+        "./registry/email-templates/*"
+      ],
       "@/*": [
         "./*"
       ]

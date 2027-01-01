@@ -38,6 +38,7 @@ export const DOCS: DocGroup[] = [
     pages: [
       { title: "Email setup", href: "/docs/email", description: "Receiving domains, threading, trimming, replying from the alert, automatic mail and sender authentication." },
       { title: "Alert emails", href: "/docs/alerts", description: "Email your team about new tickets, replies, assignments, bounces and likely incidents, in each agent's language. Agents answer from their inbox." },
+      { title: "Email templates", href: "/docs/email-templates", description: "An optional block editor with a live preview for the emails your team sends, saved in your own database. Works without the inbox." },
     ],
   },
   {
